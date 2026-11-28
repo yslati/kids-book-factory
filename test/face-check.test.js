@@ -20,20 +20,25 @@ const TRAITS = {
   outfit: 'yellow basketball jersey, number 10.'
 };
 
-// Answers each call by the name of the JSON schema it asks for; failing names one to answer 500.
+// Answers each call by the name of the JSON schema it asks for; an array
+// answers its calls in turn, null in it answers 500. failing names a kind
+// that always answers 500.
 function answering(answers, { failing = null } = {}) {
   const calls = [];
+  const seen = {};
   const fetchImpl = async (url, init) => {
     const body = JSON.parse(init.body);
     const kind = body.response_format.json_schema.name;
     calls.push({ kind, body });
-    if (failing === kind) return { ok: false, status: 500, json: async () => ({}) };
-    return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: JSON.stringify(answers[kind]) } }] }) };
+    const n = seen[kind] = (seen[kind] || 0) + 1;
+    const answer = Array.isArray(answers[kind]) ? answers[kind][n - 1] : answers[kind];
+    if (failing === kind || answer === null) return { ok: false, status: 500, json: async () => ({}) };
+    return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: JSON.stringify(answer) } }] }) };
   };
   return { fetchImpl, calls };
 }
 
-test('asks nano for the verdict and mini for what the photo shows, both with the photo', async () => {
+test('asks mini for the verdict and for what the photo shows, both with the photo', async () => {
   process.env.OPENAI_KEY = 'test';
   const { fetchImpl, calls } = answering({
     face_check: { verdict: 'covered', note: 'A helmet cage hides the face.', tip: 'La grille du casque cache son visage.' },
@@ -54,8 +59,9 @@ test('asks nano for the verdict and mini for what the photo shows, both with the
     marks: ['gap between the front teeth', 'a', 'b', 'c'],
     outfit: 'yellow basketball jersey, number 10'
   });
-  const byKind = Object.fromEntries(calls.map((c) => [c.kind, c.body]));
-  assert.equal(byKind.face_check.model, 'gpt-5.4-nano');
+  // The first call of each kind; the covered verdict is then confirmed (tested below).
+  const byKind = Object.fromEntries(calls.slice().reverse().map((c) => [c.kind, c.body]));
+  assert.equal(byKind.face_check.model, 'gpt-5.4-mini');
   assert.equal(byKind.child_traits.model, 'gpt-5.4-mini');
   assert.equal(byKind.child_traits.messages[0].content[0].image_url.detail, 'high');
   const asked = byKind.child_traits.messages[0].content[1].text;
@@ -71,6 +77,30 @@ test('a clear photo carries no tip, and a free fix asks for the longer descripti
   const out = await checkFace(jpeg, { fetchImpl, detailed: true });
   assert.equal(out.tip, '');
   assert.match(calls.find((c) => c.kind === 'child_traits').body.messages[0].content[1].text, /130-180 words/);
+});
+
+test('a block is asked again and stands only when the second answer blocks too', async () => {
+  process.env.OPENAI_KEY = 'test';
+  const covered = { verdict: 'covered', note: 'A microphone near the mouth.', tip: 'Something covers the mouth.' };
+  const clear = { verdict: 'clear', note: 'ok', tip: '' };
+
+  const overruled = answering({ face_check: [covered, clear], child_traits: TRAITS });
+  assert.equal((await checkFace(jpeg, { fetchImpl: overruled.fetchImpl })).verdict, Verdict.CLEAR);
+  assert.equal(overruled.calls.filter((c) => c.kind === 'face_check').length, 2);
+
+  const turned = { verdict: 'turned_away', note: 'profile', tip: 'Send one facing the camera.' };
+  const confirmed = await checkFace(jpeg, { fetchImpl: answering({ face_check: [covered, turned], child_traits: TRAITS }).fetchImpl });
+  assert.equal(confirmed.verdict, Verdict.TURNED_AWAY);
+  assert.equal(confirmed.tip, 'Send one facing the camera.');
+
+  // A failed second call leaves the first answer.
+  const failed = await checkFace(jpeg, { fetchImpl: answering({ face_check: [covered, null], child_traits: TRAITS }).fetchImpl });
+  assert.equal(failed.verdict, Verdict.COVERED);
+
+  // A clear photo is asked once.
+  const once = answering({ face_check: [clear], child_traits: TRAITS });
+  await checkFace(jpeg, { fetchImpl: once.fetchImpl });
+  assert.equal(once.calls.filter((c) => c.kind === 'face_check').length, 1);
 });
 
 test('a failed description still returns the verdict, with empty traits', async () => {
