@@ -55,7 +55,7 @@ test('spend rows turn the counted jobs into dollars per model and day', () => {
 });
 
 test('a healthy check shows the key, models, jobs with cost each, spend and the billing link', () => {
-  const { embed, problems } = openaiCheckMessage(input());
+  const { embeds: [embed], problems } = openaiCheckMessage(input());
   assert.equal(problems.length, 0);
   assert.equal(fieldValue(embed, 'API key'), '✅ accepted');
   assert.match(fieldValue(embed, 'Cover models'), /✅ `gpt-image-2.5-sunburst medium`/);
@@ -69,10 +69,32 @@ test('a healthy check shows the key, models, jobs with cost each, spend and the 
 
 test('a rejected key, a missing model and refusals the day before are called out', () => {
   const rejected = openaiCheckMessage(input({ catalog: { status: 401, models: null } }));
-  assert.match(rejected.embed.description, /rejected OPENAI_KEY/);
+  assert.match(rejected.embeds[0].description, /rejected OPENAI_KEY/);
   const missing = openaiCheckMessage(input({ catalog: { status: 200, models: ['gpt-image-2.6-flare'] } }));
-  assert.match(missing.embed.description, /not offered to this key/);
+  assert.match(missing.embeds[0].description, /not offered to this key/);
   const quota = openaiCheckMessage(input({ jobsByDay: { [DAY]: { 'gpt-image-2.5-sunburst medium': { 'insufficient-quota': 3 } } } }));
-  assert.match(quota.embed.description, /⚠️ .*3 × insufficient quota/);
+  assert.match(quota.embeds[0].description, /⚠️ .*3 × insufficient quota/);
   assert.equal(quota.problems.length, 0);
+});
+
+test('the model list is counted, and new or removed models get their own messages', () => {
+  const first = openaiCheckMessage(input());
+  assert.equal(first.embeds.length, 1);
+  assert.match(fieldValue(first.embeds[0], 'Model list'), /2 models · 2 image\nFirst check/);
+
+  const same = openaiCheckMessage(input({ previousCatalog: ['gpt-image-2.5-sunburst', 'gpt-image-2.6-flare'] }));
+  assert.equal(same.embeds.length, 1);
+  assert.match(fieldValue(same.embeds[0], 'Model list'), /0 new · 0 removed/);
+
+  const catalog = { status: 200, models: ['gpt-image-2.5-sunburst', 'gpt-6-mini', 'gpt-image-2.7'] };
+  const changed = openaiCheckMessage(input({ catalog, previousCatalog: ['gpt-image-2.5-sunburst', 'gpt-image-2.6-flare'] }));
+  assert.equal(changed.embeds.length, 3);
+  assert.equal(changed.embeds[1].title, '🆕 2 new models (1 image)');
+  assert.equal(changed.embeds[1].description, '🖼️ `gpt-image-2.7`\n`gpt-6-mini`');
+  assert.equal(changed.embeds[2].title, '👋 1 model removed');
+  assert.match(changed.embeds[2].description, /gpt-image-2\.6-flare/);
+  assert.equal(changed.problems.length, 0);
+
+  const empty = openaiCheckMessage(input({ catalog: { status: 200, models: [] }, previousCatalog: ['gpt-image-2.6-flare'] }));
+  assert.equal(empty.embeds.length, 1);
 });
