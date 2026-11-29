@@ -36,6 +36,18 @@ test('classifyAgent: a browser is a person, a known crawler is named by kind, th
   assert.deepEqual(classifyAgent(''), { audience: Audience.bot, name: 'no user agent', kind: null });
 });
 
+test('classifyAgent: in-app browsers of Pinterest and Snapchat are people, their preview fetchers are crawlers', () => {
+  const human = { audience: Audience.human, name: '', kind: null };
+  assert.deepEqual(classifyAgent(UA.iphone.replace('Safari/604.1', '[Pinterest/iOS]')), human);
+  assert.deepEqual(classifyAgent('Mozilla/5.0 (Linux; Android 14; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/130.0.0.0 Mobile Safari/537.36 [Pinterest/Android]'), human);
+  assert.deepEqual(classifyAgent(UA.iphone.replace('Safari/604.1', 'Snapchat/13.20.0.39 (like Safari/8618.2.12.10.4, panda)')), human);
+  const pinterest = { audience: Audience.crawler, name: 'Pinterest', kind: CrawlerKind.preview };
+  assert.deepEqual(classifyAgent('Pinterest/0.2 (+https://www.pinterest.com/bot.html)'), pinterest);
+  assert.deepEqual(classifyAgent('Mozilla/5.0 (compatible; Pinterestbot/1.0; +http://www.pinterest.com/bot.html)'), pinterest);
+  assert.deepEqual(classifyAgent('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36 (compatible; Snap URL Preview Service; bot; snapchat_preview)'),
+    { audience: Audience.crawler, name: 'Snapchat', kind: CrawlerKind.preview });
+});
+
 test('ipInRanges: IPv4 and IPv6 prefixes', () => {
   const ranges = ['66.249.64.0/19', '2001:4860:4801::/48'];
   assert.equal(ipInRanges('66.249.66.1', ranges), true);
