@@ -11,6 +11,10 @@
 // preview_pass is true when /preview can skip its own Turnstile check for this
 // generation (lib/preview-pass.js); false means /preview needs a fresh token.
 // 429 → { error: 'rate-limited', login_required, remaining: 0 }
+//
+// A body with a customer-* action is the customer upload page instead
+// (lib/customer-upload-handler.js), gated by its link's code rather than
+// Turnstile. It lives here because the Hobby plan allows 12 functions.
 
 import { applyCors, isOriginAllowed } from '../lib/cors.js';
 import { verifyTurnstile } from '../lib/turnstile.js';
@@ -23,6 +27,7 @@ import { newGenerationId, photoKey as photoKeyFor } from '../lib/object-names.js
 import { withReporting } from '../lib/report.js';
 import { countUpload } from '../lib/visitor-counts.js';
 import { waitUntil } from '@vercel/functions';
+import { handleCustomerUpload } from '../lib/customer-upload-handler.js';
 
 const MAX_MB = parseInt(process.env.MAX_UPLOAD_MB || '10', 10);
 const ALLOWED_TYPES = ['image/jpeg', 'image/png'];
@@ -44,6 +49,8 @@ async function handler(req, res) {
     try { body = JSON.parse(body); } catch (e) { body = {}; }
   }
   body = body || {};
+
+  if (/^customer-/.test(String(body.action || ''))) return handleCustomerUpload(req, res, body, { redis: getRedis() });
 
   const ok = await verifyTurnstile(body.turnstile_token, clientIp(req));
   if (!ok) {

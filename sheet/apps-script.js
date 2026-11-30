@@ -28,7 +28,7 @@ const PLACE_AFTER = { Language: 'Age', Cost: 'Model', 'Books sold': 'Orders' };
 // Column widths in pixels; other columns fit their content, up to MAX_WIDTH.
 const WIDE = ['Prompt', 'Story idea', 'Extra details', 'Details', 'Journey', 'Items', 'Reported problem', 'Error',
   'Top sources', 'Orders by source', 'Top pages', 'Top countries', 'Top books', 'Top searches'];
-const LINKS = ['Photo', 'Cover', 'Fixed cover', 'Link', 'Landing page', 'Page', 'Reply in Inbox', 'Reference book'];
+const LINKS = ['Photo', 'Cover', 'Fixed cover', 'Link', 'Upload link', 'Landing page', 'Page', 'Reply in Inbox', 'Reference book'];
 const MAX_WIDTH = 220;
 const HEADER_COLOR = '#f3e9d8';
 
