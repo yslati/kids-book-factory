@@ -330,6 +330,16 @@ test('a verified customer joins the timeline once and finds the visitor by admin
   assert.equal((await find('customer 31427367502074')).embeds[0].title, '👤 Visitor ' + phone.id);
   assert.equal((await find('31427367502074')).embeds[0].title, '👤 Visitor ' + phone.id);
   assert.match((await find('https://admin.shopify.com/store/eytisc-0a/customers/999')).content, /No visitor found/);
+
+  const asked = [];
+  deps.customerOfEmail = async (email) => (asked.push(email), email === 'parent@example.com' ? '31427367502074' : '');
+  const byEmail = (await find(' Parent@Example.com ')).embeds[0];
+  assert.equal(byEmail.title, '👤 Visitor ' + phone.id);
+  assert.match(byEmail.fields.find((f) => f.name === 'Found from').value, /customer 31427367502074/);
+  assert.match((await find('nobody@example.com')).content, /No visitor found/);
+  assert.deepEqual(asked, ['parent@example.com', 'nobody@example.com']);
+  deps.customerOfEmail = async () => { throw new Error('shopify-graphql-error'); };
+  assert.match((await find('parent@example.com')).content, /read_customers/);
 });
 
 test('a customer id on a card links to its Shopify admin page', async () => {
