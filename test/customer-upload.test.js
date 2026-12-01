@@ -2,10 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   LINK_SECONDS, MAX_FILE_BYTES, MAX_LINK_BYTES, MAX_LINK_FILES,
-  claimPending, folderOf, isActive, isUploadCode, linkUsage, newUploadCode, openLink, readLink, reserveUpload, sniffImage, timeLeft
+  MAX_AHEAD_SECONDS, claimPending, expireLink, extendLink, folderOf, folderPhotos, isActive, isUploadCode, linkUsage, newUploadCode, openLink, readLink,
+  reserveUpload, sniffImage, timeLeft, unusedExpired
 } from '../lib/customer-upload.js';
 import { handleCustomerUpload } from '../lib/customer-upload-handler.js';
-import { respond } from '../lib/btk-bot.js';
+import { customerMessage, respond } from '../lib/btk-bot.js';
+import { reminderMessage } from '../lib/cron/upload-reminders.js';
 
 const MB = 1024 * 1024;
 
@@ -13,6 +15,8 @@ const MB = 1024 * 1024;
 function fakeRedis() {
   const strings = new Map();
   const hashes = new Map();
+  const zsets = new Map();
+  const zset = (k) => zsets.get(k) || zsets.set(k, new Map()).get(k);
   const hash = (k) => hashes.get(k) || hashes.set(k, {}).get(k);
   return {
     strings,
@@ -24,7 +28,10 @@ function fakeRedis() {
     hget(k, f) { const h = hashes.get(k); return h && f in h ? h[f] : null; },
     hdel(k, f) { const h = hashes.get(k); if (!h || !(f in h)) return 0; delete h[f]; return 1; },
     hgetall(k) { return hashes.get(k) || null; },
-    smembers() { return []; }
+    smembers() { return []; },
+    zadd(k, { score, member }) { zset(k).set(member, score); return 1; },
+    zrange(k, min, max) { return [...zset(k)].filter(([, s]) => s >= min && s <= max).map(([m]) => m); },
+    zrem(k, ...members) { members.forEach((m) => zset(k).delete(m)); return members.length; }
   };
 }
 
@@ -227,7 +234,7 @@ test('the Expire link button ends the link and redraws its card', async () => {
   };
   const admin = { member: { permissions: '8', user: { username: 'yassin' } } };
   const made = (await respond({ type: 2, data: { name: 'btk', options: [{ name: 'upload', options: [{ name: 'who', value: 'a@b.co' }] }] }, ...admin }, deps)).data;
-  const button = made.components[0].components[0];
+  const button = made.components[0].components.find((b) => b.label === 'Expire link');
   assert.equal(button.label, 'Expire link');
   const linkCode = button.custom_id.split(':')[2];
 
@@ -238,7 +245,7 @@ test('the Expire link button ends the link and redraws its card', async () => {
   const pressed = await respond({ type: 3, data: { custom_id: button.custom_id }, ...admin }, deps);
   assert.equal(pressed.type, 7);
   assert.match(pressed.data.embeds[0].title, /^⛔ Upload link expired for a@b\.co/);
-  assert.deepEqual(pressed.data.components, []);
+  assert.deepEqual(pressed.data.components[0].components.map((b) => b.label), ['Photos']);
   assert.ok(rows.some((r) => r.Event === 'Link expired'));
   assert.equal((await call(redis, fakeR2(new Map()), { action: 'customer-link', code: linkCode })).statusCode, 410);
 
@@ -249,4 +256,87 @@ test('the Expire link button ends the link and redraws its card', async () => {
   const renewed = await openLink(redis, { input: 'a@b.co' });
   assert.notEqual(renewed.code, linkCode);
   assert.equal(renewed.renewed, true);
+});
+
+test('Extend 24h adds a day, up to 3 days ahead', async () => {
+  const redis = fakeRedis();
+  const t0 = Date.UTC(2026, 11, 1, 10);
+  const { code, link } = await openLink(redis, { input: 'a@b.co' }, t0);
+  const one = await extendLink(redis, code, 'yassin', t0);
+  assert.equal(one.link.expiresAt, link.expiresAt + LINK_SECONDS * 1000);
+  assert.equal(one.link.extendedBy, 'yassin');
+  const two = await extendLink(redis, code, 'yassin', t0);
+  assert.equal(two.link.expiresAt, t0 + MAX_AHEAD_SECONDS * 1000);
+  assert.equal((await extendLink(redis, code, 'yassin', t0)).added, 0);
+  await expireLink(redis, code, 'yassin', t0 + 1000);
+  assert.equal(await extendLink(redis, code, 'yassin', t0 + 2000), null);
+});
+
+test('the daily reminder lists each unused expired link once, not ones ended by hand', async () => {
+  const redis = fakeRedis();
+  const t0 = Date.UTC(2026, 11, 1, 10);
+  const unused = await openLink(redis, { input: 'quiet@b.co', by: 'yassin' }, t0);
+  const used = await openLink(redis, { input: 'busy@b.co' }, t0);
+  await reserveUpload(redis, used.code, used.link, { contentType: 'image/jpeg', size: 10 }, t0);
+  const ended = await openLink(redis, { input: 'ended@b.co' }, t0);
+  await expireLink(redis, ended.code, 'yassin', t0 + 1000);
+  const later = await openLink(redis, { input: 'later@b.co' }, t0 + LINK_SECONDS * 1000);
+
+  const after = t0 + LINK_SECONDS * 1000 + 1;
+  const due = await unusedExpired(redis, after);
+  assert.deepEqual(due.map((d) => d.code), [unused.code]);
+  assert.deepEqual(await unusedExpired(redis, after), []);
+  assert.deepEqual((await unusedExpired(redis, after + LINK_SECONDS * 1000)).map((d) => d.code), [later.code]);
+
+  const message = reminderMessage(due);
+  assert.match(message.embeds[0].title, /^⏰ 1 upload link expired with no photos/);
+  assert.match(message.embeds[0].description, /quiet@b\.co/);
+});
+
+test('folder photos come newest first', async () => {
+  const list = async (prefix) => {
+    assert.equal(prefix, 'customer/a@b.co/');
+    return [{ key: prefix + 'old.jpg', size: 1, at: 1 }, { key: prefix + 'new.jpg', size: 2, at: 3 }, { key: prefix + 'mid.heic', size: 3, at: 2 }];
+  };
+  assert.deepEqual((await folderPhotos(list, 'a@b.co')).map((p) => p.key.split('/').pop()), ['new.jpg', 'mid.heic', 'old.jpg']);
+});
+
+test('upload card buttons: extend and photos; the customer card makes a link by email', async () => {
+  process.env.STORE_URL = 'https://shop.example';
+  const redis = fakeRedis();
+  const rows = [];
+  const deps = {
+    redis,
+    r2Configured: () => true,
+    appendRows: async (tab, r) => { rows.push(...r); return true; },
+    customerOfEmail: async () => '',
+    emailOfCustomer: async (id) => (id === '42' ? 'Kid@Parent.co' .toLowerCase() : ''),
+    listObjects: async (prefix) => [{ key: prefix + '20261201-100000-aaaaaa.jpg', size: 2 * MB, at: Date.now() }],
+    publicUrl: (key) => 'https://r2.example/' + key,
+    later: () => {},
+    now: () => new Date()
+  };
+  const admin = { member: { permissions: '8', user: { username: 'yassin' } } };
+  const guest = { member: { permissions: '0' } };
+  const made = (await respond({ type: 2, data: { name: 'btk', options: [{ name: 'upload', options: [{ name: 'who', value: 'a@b.co' }] }] }, ...admin }, deps)).data;
+  const [extend, photos, expire] = made.components[0].components;
+  assert.deepEqual([extend.label, photos.label, expire.label], ['Extend 24h', 'Photos', 'Expire link']);
+
+  assert.match((await respond({ type: 3, data: { custom_id: extend.custom_id }, ...guest }, deps)).data.content, /Only server admins/);
+  const longer = await respond({ type: 3, data: { custom_id: extend.custom_id }, ...admin }, deps);
+  assert.equal(longer.type, 7);
+  assert.ok(longer.data.embeds[0].fields.some((f) => f.name === 'Expires' && /extended by yassin/.test(f.value)));
+  assert.ok(rows.some((r) => r.Event === 'Link extended'));
+
+  assert.match((await respond({ type: 3, data: { custom_id: photos.custom_id }, ...guest }, deps)).data.content, /Only server admins/);
+  const listed = (await respond({ type: 3, data: { custom_id: photos.custom_id }, ...admin }, deps)).data;
+  assert.equal(listed.flags, 64);
+  assert.match(listed.embeds[0].title, /^🖼️ 1 photos from a@b\.co/);
+  assert.match(listed.embeds[0].description, /\[20261201-100000-aaaaaa\.jpg\]\(https:\/\/r2\.example\/customer\/a@b\.co\/20261201-100000-aaaaaa\.jpg\) · 2(\.0)? MB/);
+
+  const ended = await respond({ type: 3, data: { custom_id: expire.custom_id }, ...admin }, deps);
+  assert.deepEqual(ended.data.components[0].components.map((b) => b.label), ['Photos']);
+
+  const card = customerMessage({ id: 'V-ABCDEFGH', info: { customer: '42' }, steps: [] });
+  assert.ok(card.components.at(-1).components.some((b) => b.custom_id === 'btk:uplmake:V-ABCDEFGH'));
 });
