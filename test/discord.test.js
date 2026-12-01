@@ -67,6 +67,14 @@ function fakeRedis() {
       keys.set(k, v);
       return 'OK';
     },
+    async get(k) {
+      ops.push(['get', k]);
+      return keys.has(k) ? keys.get(k) : null;
+    },
+    async expire(k, seconds) {
+      ops.push(['expire', k, seconds]);
+      return 1;
+    },
     async del(k) {
       ops.push(['del', k]);
       keys.delete(k);
@@ -388,4 +396,51 @@ test('only one instance sends saved posts at a time', async (t) => {
   await postToDiscord('logs', message('new'));
   assert.deepEqual(calls.map((c) => c.body.embeds[0].title), ['new']);
   assert.equal(redis.lists.get(OUTBOX).length, 1, 'left for the instance holding the lock');
+});
+
+test('forum posts: the first message makes the post, later ones go into it', async (t) => {
+  withWebhooks(t, { DISCORD_WEBHOOK_LOGS: LOGS });
+  const redis = fakeRedis();
+  setDiscordOutbox(redis);
+  const calls = stubFetch(t, () => limited(200, { body: { id: 'm1', channel_id: 'thread-9' } }));
+  const thread = { key: 'sara@mail.com', name: 'sara@mail.com' };
+
+  assert.equal(await postToDiscord('logs', { ...message('link'), thread }), true);
+  assert.equal(calls[0].url, LOGS + '?wait=true');
+  assert.equal(calls[0].body.thread_name, 'sara@mail.com');
+  assert.equal(calls[0].body.thread, undefined);
+  assert.equal(redis.keys.get('kbf:discord:thread:logs:sara@mail.com'), 'thread-9');
+
+  assert.equal(await postToDiscord('logs', { ...message('photo'), thread }), true);
+  assert.equal(calls[1].url, LOGS + '?thread_id=thread-9');
+  assert.equal(calls[1].body.thread_name, undefined);
+});
+
+test('a deleted forum post is made again', async (t) => {
+  withWebhooks(t, { DISCORD_WEBHOOK_LOGS: LOGS });
+  const redis = fakeRedis();
+  redis.keys.set('kbf:discord:thread:logs:tom', 'old-thread');
+  setDiscordOutbox(redis);
+  const calls = stubFetch(t, (url) => (url.includes('thread_id=old-thread')
+    ? limited(404, { body: { code: 10003, message: 'Unknown Channel' } })
+    : limited(200, { body: { id: 'm2', channel_id: 'new-thread' } })));
+
+  assert.equal(await postToDiscord('logs', { ...message('photo'), thread: { key: 'tom', name: 'tom' } }), true);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].body.thread_name, 'tom');
+  assert.equal(redis.keys.get('kbf:discord:thread:logs:tom'), 'new-thread');
+  assert.equal(await postToDiscord('logs', message('still works')), true, 'the webhook is not marked rejected');
+});
+
+test('on a text channel, a forum message goes out as a plain post', async (t) => {
+  withWebhooks(t, { DISCORD_WEBHOOK_LOGS: LOGS });
+  setDiscordOutbox(fakeRedis());
+  const calls = stubFetch(t, (url, init) => (JSON.parse(init.body).thread_name
+    ? limited(400, { body: { code: 220003, message: 'Webhooks can only create threads in forum channels' } })
+    : limited(204)));
+
+  assert.equal(await postToDiscord('logs', { ...message('photo'), thread: { key: 'lina', name: 'lina' } }), true);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].url, LOGS);
+  assert.equal(calls[1].body.thread_name, undefined);
 });

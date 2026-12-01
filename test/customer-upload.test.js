@@ -288,9 +288,9 @@ test('the daily reminder lists each unused expired link once, not ones ended by 
   assert.deepEqual(await unusedExpired(redis, after), []);
   assert.deepEqual((await unusedExpired(redis, after + LINK_SECONDS * 1000)).map((d) => d.code), [later.code]);
 
-  const message = reminderMessage(due);
-  assert.match(message.embeds[0].title, /^⏰ 1 upload link expired with no photos/);
-  assert.match(message.embeds[0].description, /quiet@b\.co/);
+  const message = reminderMessage(due[0]);
+  assert.match(message.embeds[0].title, /^⏰ Link expired with no photos/);
+  assert.deepEqual(message.thread, { key: 'quiet@b.co', name: 'quiet@b.co' });
 });
 
 test('folder photos come newest first', async () => {
