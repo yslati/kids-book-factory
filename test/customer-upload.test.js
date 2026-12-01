@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   LINK_SECONDS, MAX_FILE_BYTES, MAX_LINK_BYTES, MAX_LINK_FILES,
-  claimPending, folderOf, isUploadCode, linkUsage, newUploadCode, openLink, reserveUpload, sniffImage, timeLeft
+  claimPending, folderOf, isActive, isUploadCode, linkUsage, newUploadCode, openLink, readLink, reserveUpload, sniffImage, timeLeft
 } from '../lib/customer-upload.js';
 import { handleCustomerUpload } from '../lib/customer-upload-handler.js';
 import { respond } from '../lib/btk-bot.js';
@@ -211,4 +211,42 @@ test('/btk upload makes a link, then returns the same one with its time left', a
 
   const guest = await respond({ type: 2, data: { name: 'btk', options: [{ name: 'upload', options: [{ name: 'who', value: 'x' }] }] }, member: { permissions: '0' } }, deps);
   assert.match(guest.data.content, /Only server admins/);
+});
+
+test('the Expire link button ends the link and redraws its card', async () => {
+  process.env.STORE_URL = 'https://shop.example';
+  const redis = fakeRedis();
+  const rows = [];
+  const deps = {
+    redis,
+    r2Configured: () => true,
+    appendRows: async (tab, r) => { rows.push(...r); return true; },
+    customerOfEmail: async () => '',
+    later: () => {},
+    now: () => new Date()
+  };
+  const admin = { member: { permissions: '8', user: { username: 'yassin' } } };
+  const made = (await respond({ type: 2, data: { name: 'btk', options: [{ name: 'upload', options: [{ name: 'who', value: 'a@b.co' }] }] }, ...admin }, deps)).data;
+  const button = made.components[0].components[0];
+  assert.equal(button.label, 'Expire link');
+  const linkCode = button.custom_id.split(':')[2];
+
+  const guest = await respond({ type: 3, data: { custom_id: button.custom_id }, member: { permissions: '0' } }, deps);
+  assert.match(guest.data.content, /Only server admins/);
+  assert.ok(isActive(await readLink(redis, linkCode)));
+
+  const pressed = await respond({ type: 3, data: { custom_id: button.custom_id }, ...admin }, deps);
+  assert.equal(pressed.type, 7);
+  assert.match(pressed.data.embeds[0].title, /^⛔ Upload link expired for a@b\.co/);
+  assert.deepEqual(pressed.data.components, []);
+  assert.ok(rows.some((r) => r.Event === 'Link expired'));
+  assert.equal((await call(redis, fakeR2(new Map()), { action: 'customer-link', code: linkCode })).statusCode, 410);
+
+  const again = await respond({ type: 3, data: { custom_id: button.custom_id }, ...admin }, deps);
+  assert.match(again.data.embeds[0].title, /expired/);
+  assert.equal(rows.filter((r) => r.Event === 'Link expired').length, 1);
+
+  const renewed = await openLink(redis, { input: 'a@b.co' });
+  assert.notEqual(renewed.code, linkCode);
+  assert.equal(renewed.renewed, true);
 });
