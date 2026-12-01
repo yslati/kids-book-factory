@@ -10,6 +10,7 @@ const jpeg = Buffer.from('not really a jpeg');
 
 const TRAITS = {
   description: 'Round face,\n light skin.',
+  gender: 'girl',
   glasses: 'black rectangular glasses.',
   headwear: 'tall black "chef" hat',
   headwear_label: 'toque de chef',
@@ -50,6 +51,7 @@ test('asks mini for the verdict and for what the photo shows, both with the phot
   assert.equal(out.tip, 'La grille du casque cache son visage.');
   assert.deepEqual(out.traits, {
     description: 'Round face, light skin.',
+    gender: 'girl',
     glasses: 'black rectangular glasses',
     headwear: 'tall black chef hat',
     headwearLabel: 'toque de chef',
@@ -67,6 +69,8 @@ test('asks mini for the verdict and for what the photo shows, both with the phot
   const asked = byKind.child_traits.messages[0].content[1].text;
   assert.match(asked, /braces only when metal brackets are plainly visible/);
   assert.match(asked, /in French/);
+  assert.match(asked, /gender: boy or girl/);
+  assert.match(asked, /headphones, earmuffs/);
   assert.match(byKind.face_check.messages[0].content[1].text, /friendly sentence in French for the parent/);
   for (const body of Object.values(byKind)) assert.match(body.messages[0].content[0].image_url.url, /^data:image\/jpeg;base64,/);
 });
