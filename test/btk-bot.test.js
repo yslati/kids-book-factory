@@ -180,7 +180,7 @@ test('a long timeline pages with Older and Newer buttons, and links Clarity', as
   const deps = { redis, giftedPreviews: async () => 0 };
   const first = await run({ name: 'btk', options: [{ name: 'customer', options: [{ name: 'id', value: v.id }] }] }, deps);
   const labels = first.components.map((row) => row.components.map((b) => b.label));
-  assert.deepEqual(labels, [['Older steps', 'Clarity recordings'], ['Gift previews', 'Reset uploads', 'Block']]);
+  assert.deepEqual(labels, [['Older steps', 'Clarity recordings'], ['Gift previews', 'Reset uploads', 'Upload link', 'Block']]);
   assert.match(first.embeds[0].footer.text, /Steps 1–25 of 30/);
   assert.equal(first.components[0].components[1].url, clarityUrl(v.key));
   assert.match(clarityUrl(v.key), /CustomUserId=is%3B2bd80319-59e3-49b8-bf4d-1455476a5264$/);
@@ -250,7 +250,7 @@ test('a block covers the visitor, their IP and customer, shows on the card and l
 
   const card = await cmd('customer', MEMBER);
   assert.ok(card.embeds[0].fields.some((f) => /Blocked/.test(f.name) && /by shark/.test(f.value)));
-  assert.equal(card.components[1].components[2].custom_id, 'btk:unblock:' + v.id);
+  assert.equal(card.components[1].components[3].custom_id, 'btk:unblock:' + v.id);
 
   const lifted = await respond({ type: 3, data: { custom_id: 'btk:unblock:' + v.id }, ...ADMIN }, deps);
   assert.match(lifted.data.content, /can make covers again/);

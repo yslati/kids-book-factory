@@ -9,8 +9,9 @@ import { handler as dailySummary } from '../../lib/cron/daily-summary.js';
 import { handler as fal } from '../../lib/cron/fal.js';
 import { handler as higgsfield } from '../../lib/cron/higgsfield.js';
 import { handler as openai } from '../../lib/cron/openai.js';
+import { handler as uploadReminders } from '../../lib/cron/upload-reminders.js';
 
-const JOBS = { covers, 'daily-summary': dailySummary, fal, higgsfield, openai };
+const JOBS = { covers, 'daily-summary': dailySummary, fal, higgsfield, openai, 'upload-reminders': uploadReminders };
 
 export default withReporting(async (req, res) => {
   const job = JOBS[String((req.query && req.query.job) || '')];
