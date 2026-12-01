@@ -168,7 +168,7 @@ test('what the photo shows goes first, as rules that win over the hero\'s look',
   assert.match(out, /- Headwear in the photo: tall black chef hat\. If the hero on the cover is bare-headed, the hero wears it too/);
   assert.match(out, /keep the hero's and leave the photo's out/);
   assert.match(out, /- Hair: most of it is hidden in the photo; what shows is short light blond hair\./);
-  assert.match(out, /- Skin: fair skin with a pink undertone\. Never lighter or darker\./);
+  assert.match(out, /- Skin: fair skin with a pink undertone, on the face and all visible skin \(neck, arms, hands, legs\), replacing the hero's skin everywhere\. Never lighter or darker\./);
   assert.match(out, /- Also keep: gap between the front teeth\./);
   // Visible hair is copied; a new scene has no hero headwear to defer to.
   assert.match(withPhotoTraits('BASE', { hair: 'long brown curls' }), /- Hair: long brown curls\. Keep exactly this colour/);
@@ -176,6 +176,23 @@ test('what the photo shows goes first, as rules that win over the hero\'s look',
   // Nothing to say, nothing added.
   assert.equal(withPhotoTraits('BASE', { glasses: '', headwear: '', hair: '', skin: '', marks: [] }), 'BASE');
   assert.equal(withPhotoTraits('BASE', null), 'BASE');
+});
+
+test('the photo\'s gender recolours a cover styled for the other gender, on covers only', () => {
+  const boy = withPhotoTraits('BASE', { gender: 'boy' });
+  assert.match(boy, /- Gender: a boy\. If the hero's outfit or the title lettering use girl colours/);
+  assert.match(boy, /repaint them in boy colours/);
+  assert.match(boy, /the title keeps its font, layout and effects\. Otherwise change nothing\./);
+  assert.match(boy, /over any rule below that keeps the cover unchanged/);
+  assert.match(withPhotoTraits('BASE', { gender: 'girl' }), /- Gender: a girl\. .*repaint them in girl colours/);
+  // A custom story's hero already has the gender the parent chose.
+  assert.equal(withPhotoTraits('BASE', { gender: 'boy' }, { scene: Scene.NEW }), 'BASE');
+  assert.equal(withPhotoTraits('BASE', { gender: '' }), 'BASE');
+});
+
+test('cover prompts fit headwear to the child\'s head and ears', () => {
+  assert.match(OPENAI_PREVIEW_PROMPT, /Refit any helmet, hat, cap, headphones or earmuffs to the child's head and ears: ear cups and earmuffs over the ears/);
+  assert.match(OPENAI_PREVIEW_PROMPT, /replacing the original hero's skin tone everywhere/);
 });
 
 test('puts the book\'s hero pose first and caps its length', () => {
@@ -229,5 +246,5 @@ test('only the hero\'s name is personalised; team names and numbers stay', () =>
 test('a themed outfit in the photo carries over only to the same kind of outfit', () => {
   const out = withPhotoTraits('BASE', { outfit: 'white chef jacket with red buttons' });
   assert.match(out, /- Outfit in the photo: white chef jacket with red buttons\. If the hero wears the same kind of outfit, it takes these colours and details/);
-  assert.match(out, /everyone else keeps theirs\. Otherwise ignore this\./);
+  assert.match(out, /everyone else keeps theirs, and these colours win over the gender colours above\. Otherwise ignore this\./);
 });
