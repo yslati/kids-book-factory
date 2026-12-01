@@ -24,6 +24,7 @@ import { visitorOf } from '../lib/discord.js';
 import { normaliseEvent } from '../lib/storefront-events.js';
 import { cookielessId, recordEvent, saveJourney } from '../lib/event-stats.js';
 import { postLiveEvent } from '../lib/event-feed.js';
+import { journeyPage } from '../lib/journey-feed.js';
 import { appendRows, chatRow, storefrontRows, TABS } from '../lib/sheet.js';
 import { orderWebhookOn } from '../lib/shopify-order.js';
 import { chatOpened, chatRecord, postChatOpened } from '../lib/chat-feed.js';
@@ -125,6 +126,7 @@ async function record(event, visitor) {
     visitor.id = visitorId({ key: visitor.key, ip: visitor.ip, userAgent: visitor.userAgent });
     const step = timelineStep(event);
     if (step) await logStep(redis, visitor, step);
+    if (step && (step.kind === Step.page || step.kind === Step.search)) await journeyPage(visitor.id);
     if (!event.consented) event.clientId = await cookielessId(redis, visitor);
     // Shopify's order webhook (api/shopify-webhook.js) reports every order,
     // signed; the pixel's can be missed or faked, so it only tells the
