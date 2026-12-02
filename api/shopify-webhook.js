@@ -3,7 +3,8 @@
 // Webhooks, JSON): every order, whatever the buyer's browser blocked or
 // consented to. Posts it to #events, adds it to the Orders tab (with the
 // buyer's name and email, which #events never gets) and counts it in the
-// daily totals, once per order (lib/shopify-order.js).
+// daily totals, once per order (lib/shopify-order.js). Its print sheet goes
+// to #orders (lib/order-feed.js).
 //
 // Signed with SHOPIFY_WEBHOOK_SECRET over the raw body → 401 when the
 // signature doesn't match, else 200 before any posting, which Shopify needs
@@ -14,6 +15,7 @@ import { allowedHosts } from '../lib/cors.js';
 import { getRedis } from '../lib/redis.js';
 import { readJourney, recordOrder } from '../lib/event-stats.js';
 import { postLiveEvent } from '../lib/event-feed.js';
+import { postOrderSheet } from '../lib/order-feed.js';
 import { appendRows, storefrontRows } from '../lib/sheet.js';
 import { isFirstOrder, orderFromWebhook, validSignature } from '../lib/shopify-order.js';
 import { trafficSource } from '../lib/traffic-source.js';
@@ -25,13 +27,15 @@ export const config = { api: { bodyParser: false } };
 
 const OWN_HOSTS = allowedHosts();
 
-async function record(order, requestId) {
+async function record(order, payload, requestId) {
   try {
     const { event } = order;
     const source = trafficSource({ params: event.params, referrer: event.referrer, ownHosts: OWN_HOSTS });
     const redis = getRedis();
     const counted = await recordOrder(redis, order.id, event, source);
     if (counted === false) return;
+    // Started first so a failure in the steps below can't hold back the print sheet.
+    waitUntil(postOrderSheet(payload).catch((e) => console.error('[shopify-webhook] order sheet ' + order.id + ' failed:', (e && e.stack) || e)));
     if (event.checkout.firstOrder === null) event.checkout.firstOrder = await isFirstOrder(order.customerId);
     const journey = await readJourney(redis, order.id);
     const visitor = { ...order.visitor, requestId, id: (journey && journey.visitorId) || '' };
@@ -60,13 +64,17 @@ export default async function handler(req, res) {
   const raw = await rawBody(req);
   if (!validSignature(raw, req.headers['x-shopify-hmac-sha256'])) return res.status(401).json({ error: 'bad-signature' });
 
+  let payload = null;
   let order = null;
-  try { order = orderFromWebhook(JSON.parse(raw.toString('utf8'))); } catch (e) { order = null; }
+  try {
+    payload = JSON.parse(raw.toString('utf8'));
+    order = orderFromWebhook(payload);
+  } catch (e) { order = null; }
   res.status(200).end();
   if (!order || req.headers['x-shopify-topic'] !== 'orders/create') return;
   if (order.test) {
     console.log('[shopify-webhook] test order ' + order.event.checkout.orderId + ' left out');
     return;
   }
-  waitUntil(record(order, req.headers['x-vercel-id'] || ''));
+  waitUntil(record(order, payload, req.headers['x-vercel-id'] || ''));
 }
