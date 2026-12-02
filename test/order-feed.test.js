@@ -2,7 +2,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { orderSheet, postOrderSheet, productDetails, sheetMessages } from '../lib/order-feed.js';
+import { customerSheet, orderSheet, postOrderSheet, productDetails, sheetMessages } from '../lib/order-feed.js';
 
 const ORDER = {
   id: 6812345678901,
@@ -70,13 +70,33 @@ test('one message per book, each with the order number and under 2000 characters
   });
 });
 
-test('posts into the order\'s forum post', async () => {
+test('the customer message: buyer, order count, shipping address and admin links', () => {
+  process.env.SHOPIFY_SHOP = 'shop-x.myshopify.com';
+  const order = {
+    ...ORDER,
+    email: 'parent@example.com',
+    customer: { id: 31427367502074, first_name: 'Cindy', last_name: 'Zink' },
+    shipping_address: { name: 'Dylan Zink', address1: '13 Main Dr', city: 'Nashua', province_code: 'NH', zip: '03060', country: 'United States' }
+  };
+  assert.deepEqual(customerSheet(order, 1), {
+    order_number: 'BTK-1054',
+    shopify_order: 'https://admin.shopify.com/store/shop-x/orders/6812345678901',
+    customer: { name: 'Cindy Zink', email: 'parent@example.com', phone: '', orders: 1, shopify_customer: 'https://admin.shopify.com/store/shop-x/customers/31427367502074' },
+    shipping_address: { name: 'Dylan Zink', company: '', address1: '13 Main Dr', address2: '', city: 'Nashua', province: 'NH', zip: '03060', country: 'United States', phone: '' }
+  });
+});
+
+test('posts the customer, then each book, into the order\'s forum post', async () => {
   const posts = [];
-  await postOrderSheet(ORDER, { details: async () => PRODUCTS, post: async (channel, msg) => posts.push([channel, msg]) });
-  assert.equal(posts.length, 1);
-  assert.equal(posts[0][0], 'orders');
-  assert.deepEqual(posts[0][1].thread, { key: '6812345678901', name: 'BTK-1054' });
-  assert.ok(posts[0][1].content.startsWith('```json\n{'));
+  await postOrderSheet(ORDER, { details: async () => PRODUCTS, orderCount: async () => 2, post: async (channel, msg) => posts.push([channel, msg]) });
+  assert.equal(posts.length, 2);
+  for (const [channel, msg] of posts) {
+    assert.equal(channel, 'orders');
+    assert.deepEqual(msg.thread, { key: '6812345678901', name: 'BTK-1054' });
+    assert.ok(msg.content.startsWith('```json\n{'));
+  }
+  assert.equal(JSON.parse(posts[0][1].content.slice(8, -4)).customer.orders, 2);
+  assert.equal(JSON.parse(posts[1][1].content.slice(8, -4)).items[0].item_id, '01');
 });
 
 test('product details: by id, empty when Shopify fails', async () => {
