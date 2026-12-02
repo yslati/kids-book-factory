@@ -24,7 +24,7 @@ const ORDER = {
     ]
   }]
 };
-const PRODUCTS = { 15440580772090: { type: 'Personalized Books > Careers > Girls > Ages 2-6', description: 'A little bakery.' } };
+const PRODUCTS = { 15440580772090: { type: 'Personalized Books > Careers > Girls > Ages 2-6', description: 'A little bakery.', url: 'https://booktokids.com/products/the-little-bakery' } };
 
 test('an order becomes the print sheet', () => {
   assert.deepEqual(orderSheet(ORDER, PRODUCTS), {
@@ -32,6 +32,7 @@ test('an order becomes the print sheet', () => {
     items: [{
       item_id: '01',
       product_title: 'The Little Bakery: Personalized Baking Book for Girls',
+      product_url: 'https://booktokids.com/products/the-little-bakery',
       product_description: 'A little bakery.',
       child_name: 'Naomi',
       child_age: 3,
@@ -56,15 +57,17 @@ test('each copy is its own item; missing fields stay empty', () => {
   assert.equal(sheet.items[0].child_gender, '');
 });
 
-test('a sheet too long for one message is split per book, each under 2000 characters', () => {
+test('one message per book, each with the order number and under 2000 characters', () => {
   const long = { ...PRODUCTS[15440580772090], description: 'x'.repeat(3000) };
   const order = { ...ORDER, line_items: [ORDER.line_items[0], ORDER.line_items[0]] };
   const messages = sheetMessages(orderSheet(order, { 15440580772090: long }));
   assert.equal(messages.length, 2);
-  for (const m of messages) {
+  messages.forEach((m, i) => {
     assert.ok(m.length <= 2000);
-    assert.equal(JSON.parse(m.slice(8, -4)).order_number, 'BTK-1054');
-  }
+    const sent = JSON.parse(m.slice(8, -4));
+    assert.equal(sent.order_number, 'BTK-1054');
+    assert.deepEqual(sent.items.map((item) => item.item_id), [String(i + 1).padStart(2, '0')]);
+  });
 });
 
 test('posts into the order\'s forum post', async () => {
@@ -79,8 +82,8 @@ test('posts into the order\'s forum post', async () => {
 test('product details: by id, empty when Shopify fails', async () => {
   const ok = await productDetails([1, 1, 'x'], async (_q, vars) => {
     assert.deepEqual(vars.ids, ['gid://shopify/Product/1']);
-    return { nodes: [{ legacyResourceId: '1', productType: 'T', description: 'D' }] };
+    return { nodes: [{ legacyResourceId: '1', productType: 'T', description: 'D', onlineStoreUrl: 'U' }] };
   });
-  assert.deepEqual(ok, { 1: { type: 'T', description: 'D' } });
+  assert.deepEqual(ok, { 1: { type: 'T', description: 'D', url: 'U' } });
   assert.deepEqual(await productDetails([1], async () => { throw new Error('down'); }), {});
 });
