@@ -12,7 +12,8 @@ import events from '../api/events.js';
 const HOOKS = {
   VISITS: 'https://discord.com/api/webhooks/1/visits',
   BOTS: 'https://discord.com/api/webhooks/2/bots',
-  CRAWLERS: 'https://discord.com/api/webhooks/3/crawlers'
+  CRAWLERS: 'https://discord.com/api/webhooks/3/crawlers',
+  EVENTS: 'https://discord.com/api/webhooks/4/events'
 };
 
 function captureStreams(t, hooks = HOOKS) {
@@ -140,4 +141,15 @@ test('/events: other pixel events from a bot are not posted', async (t) => {
   await events(req({ event: 'search_submitted', clientId: 'c-bot', path: '/search', search: { query: 'dragon', results: 3 } }, HEADLESS, '198.51.100.5'), res());
   await settle();
   assert.deepEqual(posts, []);
+});
+
+test('/events: desktop Linux page views go to the bot stream, but its cart counts as a person\'s', async (t) => {
+  const posts = captureStreams(t);
+  const LINUX = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36';
+  await events(req({ event: 'page_viewed', clientId: 'c-linux', path: '/products/the-dragon-rider' }, LINUX, '198.51.100.9'), res());
+  await events(req({ event: 'product_added_to_cart', clientId: 'c-linux', path: '/products/the-dragon-rider', product: { title: 'The Dragon Rider', quantity: 1 } }, LINUX, '198.51.100.9'), res());
+  await settle();
+  assert.deepEqual(posts.map((p) => p.stream), ['BOTS', 'EVENTS']);
+  assert.equal(posts[0].embed.title, '🤖 Linux desktop · likely automated');
+  assert.match(posts[1].embed.title, /^🛒 The Dragon Rider/);
 });

@@ -48,6 +48,16 @@ test('classifyAgent: in-app browsers of Pinterest and Snapchat are people, their
     { audience: Audience.crawler, name: 'Snapchat', kind: CrawlerKind.preview });
 });
 
+test('classifyAgent: desktop Linux is likely automated; Android and ChromeOS are people', () => {
+  const linux = { audience: Audience.bot, name: 'Linux desktop', kind: null, likely: true };
+  assert.deepEqual(classifyAgent('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36'), linux);
+  assert.deepEqual(classifyAgent('Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:152.0) Gecko/20100101 Firefox/152.0'), linux);
+  const human = { audience: Audience.human, name: '', kind: null };
+  assert.deepEqual(classifyAgent('Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36'), human);
+  assert.deepEqual(classifyAgent('Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36'), human);
+  assert.equal(agentLabel(linux), 'Linux desktop · likely automated');
+});
+
 test('ipInRanges: IPv4 and IPv6 prefixes', () => {
   const ranges = ['66.249.64.0/19', '2001:4860:4801::/48'];
   assert.equal(ipInRanges('66.249.66.1', ranges), true);

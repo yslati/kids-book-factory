@@ -116,7 +116,8 @@ async function record(event, visitor) {
     // Bots and crawlers never count as visitors: their page views go to the
     // bot streams (lib/bot-feed.js), their other events are only duplicates.
     const who = await resolveAudience(visitor);
-    if (who.audience !== Audience.human) {
+    // A guessed bot (desktop Linux) that adds to cart or checks out is a person.
+    if (who.audience !== Audience.human && !(who.likely && !PAGE_VIEWS.includes(event.name))) {
       if (PAGE_VIEWS.includes(event.name)) await recordBotVisit(redis, who, visitor, { page: event.path, referrer: event.referrer });
       return;
     }
