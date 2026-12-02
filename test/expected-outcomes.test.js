@@ -98,15 +98,15 @@ test('a refused photo is reported from the third in a day, as a warning', async 
   assert.equal(posts.length, 1);
 });
 
-test('the page\'s own report of a refused photo is left to the API', async (t) => {
+test('the custom-story page\'s refused-photo report is left to the API; preview-failed always posts', async (t) => {
   const posts = fakeBackends(t);
   const req = mockReq('198.51.100.4');
-  reportClientEvent(req, normaliseClientEvent({ code: 'preview-failed', context: { backend: 'face-not-clear' } }));
   reportClientEvent(req, normaliseClientEvent({ code: 'custom-story-face-not-clear', level: 'warn' }));
   await settle();
   assert.equal(posts.length, 0);
 
+  reportClientEvent(req, normaliseClientEvent({ code: 'preview-failed', context: { backend: 'face-not-clear' } }));
   reportClientEvent(req, normaliseClientEvent({ code: 'preview-failed', context: { backend: 'generation-failed' } }));
   await settle();
-  assert.equal(posts.length, 1);
+  assert.equal(posts.length, 2);
 });
