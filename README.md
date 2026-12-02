@@ -104,6 +104,7 @@ The backend posts to Discord channels through their incoming webhooks, one envir
 | #fal | `DISCORD_WEBHOOK_FAL` | `lib/fal-feed.js` | a daily fal account check: balance and its change, spend per endpoint, runway (needs a full-access `FAL_KEY`) |
 | #openai | `DISCORD_WEBHOOK_OPENAI` | `lib/openai-feed.js` | OpenAI alerts live, plus a daily account check with exact spend per model (no balance API: the billing page is linked) |
 | #custom-generation | `DISCORD_WEBHOOK_CUSTOM` | `lib/custom-feed.js` | every custom story request: the answers and photo, the cover, the add-to-cart |
+| #journeys (forum) | `DISCORD_WEBHOOK_JOURNEYS` | `lib/journey-feed.js` | one post per visitor who made a preview, custom story, cart, checkout, order or chat: a copy of each of their cards above, plus their visits |
 | #bots (webhook "crawler") | `DISCORD_WEBHOOK_CRAWLERS` | `lib/bot-feed.js` | each page view by a recognised crawler (search engines, AI crawlers, SEO tools) and each chat or social app fetching a shared link for its preview |
 | #bots (webhook "Bot") | `DISCORD_WEBHOOK_BOTS` | `lib/bot-feed.js` | each page view by other automation: headless browsers, scrapers, monitors, and crawler claims from outside the operator's published IP ranges |
 | #bots (webhook "bot report") | `DISCORD_WEBHOOK_BOT_REPORTS` | `lib/report.js` | the #logs reports (API failures, storefront errors) when a bot or crawler caused them |
@@ -169,6 +170,18 @@ A Shopify **custom pixel** (`pixel/custom-pixel.js`) sends the storefront's even
 - **Privacy:** only paths (query strings and checkout tokens removed), campaign tags, search terms, product titles, prices and quantities are stored or posted: never customer details or line item properties, which carry the child's name. Visitors without consent get no cookie or other device storage, only the daily cookieless id above: the approach cookieless analytics tools use without a consent banner under EU privacy law (GDPR, ePrivacy).
 - **Orders from Shopify:** the pixel's order event fires only if the thank-you page loads and nothing blocks the pixel, and anyone can fake one. So orders come from a store webhook instead (`api/shopify-webhook.js`, `lib/shopify-order.js`), sent by Shopify's servers for every order. Set it up in Shopify admin → Settings → Notifications → Webhooks → Create webhook: event "Order creation", format JSON, URL `https://kids-book-factory.vercel.app/shopify-webhook`, the latest API version. Copy the key the page says webhooks are signed with into Vercel as `SHOPIFY_WEBHOOK_SECRET` (production, sensitive) and redeploy. While it's set, the pixel's `checkout_completed` is ignored; without it, the pixel's orders are used as before. Requests whose signature doesn't match get `401`; test orders, and repeat deliveries of the same order (`kbf:ev:order:<id>`, 40 days), are left out. Order cards and rows show the order's name (`#btk-1009`), the source of the visit that ordered (Shopify's landing page and referrer), the shipping country and the browser, and never names, contacts, addresses or line item properties.
 - **Trust:** the pixel's requests can't be authenticated, so anyone could post fake events. Payloads are validated and each IP is capped at 300 events per 10 minutes per instance; Shopify's orders are the source of truth for revenue.
+
+### #journeys: one post per visitor
+
+A forum channel. A visitor's post opens with their first preview photo, custom story, cart, checkout, order or chat; from then on every card the other channels get about them is copied in (a post to another channel carries `journey: { visitor, generation, kind }`, and a generation points at whoever made it). The other channels keep their own copies.
+
+- **Title:** `Amy, 12 · 🇨🇭 CH · <email>`; the Visitor ID until they sign in, then renamed.
+- **First message:** a card that is edited as they go: `🎨 3 previews · 🛒 2 carts · 💳 1 checkout · 💰 1 order` (shown under the title in the forum list), then Visitor ID, country, device, first and last seen and the Shopify customer.
+- **Tags** (created in the forum's settings, matched by name): the furthest step, *previewed* → *carted* → *checkout* → *ordered*, plus *custom*, *chat* and *signed in*.
+- **Visits:** page views and searches from the visitor's timeline as `👣 Visit 2 · 12 pages · 8 min` cards, one per visit (a 30-minute gap starts a new one), edited as pages arrive. Visitors without a post only count in #visits.
+- **Daily and weekly summaries** go into one `📊 Daily summary` post.
+
+Renaming and re-tagging use the bot (`DISCORD_BOT_TOKEN` with Manage Threads); without it posts keep the title and tags they started with. State per visitor is in Upstash (`kbf:journey:<Visitor ID>`, 90 days); a human page view costs one more read (the post check), a visitor with a post a few more. A checkout repeated within 5 minutes counts once.
 
 ### #custom-generation: custom story requests
 
