@@ -100,6 +100,7 @@ The backend posts to Discord channels through their incoming webhooks, one envir
 | #visits | `DISCORD_WEBHOOK_VISITS` | `lib/event-feed.js` | each new visit live |
 | #searches | `DISCORD_WEBHOOK_SEARCHES` | `lib/event-feed.js` | each storefront search live: the term (linked to its results), the result count (no results stands out), source, location and device |
 | #events | `DISCORD_WEBHOOK_EVENTS` | `lib/event-feed.js` | add-to-carts, checkouts and orders live, plus a daily summary |
+| #orders | `DISCORD_WEBHOOK_ORDERS` | `lib/order-feed.js` | each order's print sheet as JSON, one forum post per order and one message per book (carries the child's name and photo: keep private) |
 | #higgsfield | `DISCORD_WEBHOOK_HIGGSFIELD` | `lib/higgsfield-feed.js` | Higgsfield alerts live, plus a daily account check with spend (no balance API: the console is linked) |
 | #fal | `DISCORD_WEBHOOK_FAL` | `lib/fal-feed.js` | a daily fal account check: balance and its change, spend per endpoint, runway (needs a full-access `FAL_KEY`) |
 | #openai | `DISCORD_WEBHOOK_OPENAI` | `lib/openai-feed.js` | OpenAI alerts live, plus a daily account check with exact spend per model (no balance API: the billing page is linked) |
