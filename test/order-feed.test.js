@@ -24,7 +24,7 @@ const ORDER = {
     ]
   }]
 };
-const PRODUCTS = { 15440580772090: { type: 'Personalized Books > Careers > Girls > Ages 2-6', description: 'A little bakery.', url: 'https://booktokids.com/products/the-little-bakery' } };
+const PRODUCTS = { 15440580772090: { type: 'Personalized Books > Careers > Girls > Ages 2-6', description: 'A little bakery.', url: 'https://booktokids.com/products/the-little-bakery', interior: 'https://cdn.example/bakery-interior.png' } };
 
 test('an order becomes the print sheet', () => {
   assert.deepEqual(orderSheet(ORDER, PRODUCTS), {
@@ -45,7 +45,7 @@ test('an order becomes the print sheet', () => {
       personalization_details: 'Occasion: The holidays',
       customer_notes: 'Loves baking with her momma\nGift wrap please',
       dedication: '',
-      assets: { child_photo: 'https://r2.example/photos/naomi.jpg', front_cover: 'https://r2.example/previews/naomi.jpg', interior_reference: '' }
+      assets: { child_photo: 'https://r2.example/photos/naomi.jpg', front_cover: 'https://r2.example/previews/naomi.jpg', interior_reference: 'https://cdn.example/bakery-interior.png' }
     }]
   });
 });
@@ -102,8 +102,8 @@ test('posts the customer, then each book, into the order\'s forum post', async (
 test('product details: by id, empty when Shopify fails', async () => {
   const ok = await productDetails([1, 1, 'x'], async (_q, vars) => {
     assert.deepEqual(vars.ids, ['gid://shopify/Product/1']);
-    return { nodes: [{ legacyResourceId: '1', productType: 'T', description: 'D', onlineStoreUrl: 'U' }] };
+    return { nodes: [{ legacyResourceId: '1', productType: 'T', description: 'D', onlineStoreUrl: 'U', media: { nodes: [{ image: { url: 'C' } }, { image: { url: 'I' } }] } }] };
   });
-  assert.deepEqual(ok, { 1: { type: 'T', description: 'D', url: 'U' } });
+  assert.deepEqual(ok, { 1: { type: 'T', description: 'D', url: 'U', interior: 'I' } });
   assert.deepEqual(await productDetails([1], async () => { throw new Error('down'); }), {});
 });
