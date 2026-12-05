@@ -25,11 +25,8 @@
     "api/events.js": {
       "maxDuration": 30
     },
-    "api/shopify-webhook.js": {
+    "api/webhook/[source].js": {
       "maxDuration": 30
-    },
-    "api/judgeme-webhook.js": {
-      "maxDuration": 15
     },
     "api/cover.js": {
       "maxDuration": 10,
@@ -105,11 +102,15 @@
     },
     {
       "source": "/shopify-webhook",
-      "destination": "/api/shopify-webhook"
+      "destination": "/api/webhook/shopify"
+    },
+    {
+      "source": "/api/shopify-webhook",
+      "destination": "/api/webhook/shopify"
     },
     {
       "source": "/judgeme-webhook",
-      "destination": "/api/judgeme-webhook"
+      "destination": "/api/webhook/judgeme"
     }
   ],
   "crons": [

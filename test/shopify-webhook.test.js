@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { PassThrough, Readable } from 'node:stream';
-import webhook from '../api/shopify-webhook.js';
+import webhook from '../lib/webhooks/shopify.js';
 import { isFirstOrder, orderFromWebhook, validSignature } from '../lib/shopify-order.js';
 
 const SECRET = 'test-webhook-secret';
