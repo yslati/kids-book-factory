@@ -184,6 +184,12 @@ A forum channel. A visitor's post opens with their first preview photo, custom s
 
 Renaming and re-tagging use the bot (`DISCORD_BOT_TOKEN` with Manage Threads); without it posts keep the title and tags they started with. State per visitor is in Upstash (`kbf:journey:<Visitor ID>`, 90 days); a human page view costs one more read (the post check), a visitor with a post a few more. A checkout repeated within 5 minutes counts once.
 
+### #reviews: Judge.me reviews and thank-you codes
+
+Every new Judge.me review gets a card in #reviews (`api/judgeme-webhook.js`, `lib/review-feed.js`): stars, book, text, first name, photos and videos, and two buttons, **5% code (photo)** and **15% code (video)** (green when the review has that media). A button makes one single-use Shopify code for that review (`lib/review-codes.js`): `THANKS5-…` or `THANKS15-…`, any book, valid 183 days, not combined with other discounts, tied to the reviewer's Shopify customer when their email has one. The card then shows the code and the email to send it to, and both buttons turn off; the action goes to #logs. Admins only; one code per review. The card never shows the email before a code is made.
+
+Setup: in Judge.me → Settings → Integrations → Developers, copy the **private API token** into Vercel as `JUDGEME_PRIVATE_TOKEN` (production, sensitive); set `DISCORD_CHANNEL_REVIEWS` to the channel's id; the bot (`DISCORD_BOT_TOKEN`) needs View Channel, Send Messages and Embed Links there; the Shopify app needs the `write_discounts` scope. Redeploy, then run `/btk reviews-hook` once: it registers Judge.me's `review/created` webhook to `https://kids-book-factory.vercel.app/judgeme-webhook` (`JUDGEME_WEBHOOK_URL` overrides it). Webhooks are signed with the private token; a bad signature gets `401`. Reviews are kept 200 days (`kbf:review:<id>`).
+
 ### #custom-generation: custom story requests
 
 The storefront's "Dream up their story" page (theme `sections/kb-custom-story.liquid`) asks for a story world, boy or girl, the child's name, optional age, the book language (the site's language by default), photo, a free-text story idea and an optional occasion. `/api/custom-story` posts all of it with the photo as generation starts, then the cover or the error as a follow-up linked to it, and a third card if the parent adds the custom book to the cart (with the parent's extra details, when there are some). Like #previews, it shows the child's photo, name and age by design; keep it private.
