@@ -28,6 +28,9 @@
     "api/shopify-webhook.js": {
       "maxDuration": 30
     },
+    "api/judgeme-webhook.js": {
+      "maxDuration": 15
+    },
     "api/cover.js": {
       "maxDuration": 10,
       "excludeFiles": "node_modules/@img/sharp-*musl*/**"
@@ -103,6 +106,10 @@
     {
       "source": "/shopify-webhook",
       "destination": "/api/shopify-webhook"
+    },
+    {
+      "source": "/judgeme-webhook",
+      "destination": "/api/judgeme-webhook"
     }
   ],
   "crons": [
