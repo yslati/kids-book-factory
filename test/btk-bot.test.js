@@ -224,12 +224,15 @@ test('the gift button opens a form, and its answer gifts that many', async () =>
 test('upload reset works from the command and the button, for admins only', async () => {
   const { redis, v } = await seeded();
   const reset = [];
-  const deps = { redis, resetUploads: async (ip) => { reset.push(ip); } };
+  const deps = { redis, resetUploads: async (ip, customer) => { reset.push([ip, customer]); } };
   const cmd = await run({ name: 'btk', options: [{ name: 'upload-reset', options: [{ name: 'id', value: v.id }] }] }, deps, ADMIN);
   assert.match(cmd.content, /can upload photos again/);
   const denied = await respond({ type: 3, data: { custom_id: 'btk:reset:' + v.id }, ...MEMBER }, deps);
   assert.match(denied.data.content, /Only server admins/);
-  assert.deepEqual(reset, ['203.0.113.9']);
+  const { linkCustomer } = await import('../lib/visitor-log.js');
+  await linkCustomer(redis, v.id, '9876543210', 'signed in');
+  await run({ name: 'btk', options: [{ name: 'upload-reset', options: [{ name: 'id', value: v.id }] }] }, deps, ADMIN);
+  assert.deepEqual(reset, [['203.0.113.9', ''], ['203.0.113.9', '9876543210']]);
 });
 
 test('a block covers the visitor, their IP and customer, shows on the card and lifts', async () => {
