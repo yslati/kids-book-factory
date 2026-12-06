@@ -195,13 +195,15 @@ test('a long timeline pages with Older and Newer buttons, and links Clarity', as
 test('gifts need an admin, go to the visitor\'s last IP and join their timeline', async () => {
   const { redis, v } = await seeded();
   const given = [];
-  const deps = { redis, giftPreviews: async (ip, n) => { given.push([ip, n]); return n; }, giftedPreviews: async () => 0 };
+  const reset = [];
+  const deps = { redis, giftPreviews: async (ip, n) => { given.push([ip, n]); return n; }, giftedPreviews: async () => 0, resetUploads: async (ip, customer) => { reset.push([ip, customer]); } };
   const gift = (extra, count = 3) => run({ name: 'btk', options: [{ name: 'gift', options: [{ name: 'id', value: v.id }, { name: 'count', value: count }] }] }, deps, extra);
 
   assert.match((await gift(MEMBER)).content, /Only server admins/);
   assert.match((await gift(ADMIN, 50)).content, /from 1 to 20/);
   assert.match((await gift(ADMIN)).content, /Gifted 3 previews/);
   assert.deepEqual(given, [['203.0.113.9', 3]]);
+  assert.deepEqual(reset, [['203.0.113.9', '']]);
   const timeline = await readTimeline(redis, v.id);
   assert.equal(timeline.steps[0].kind, Step.gift);
   assert.match(timeline.steps[0].text, /3 previews by shark/);
@@ -210,7 +212,7 @@ test('gifts need an admin, go to the visitor\'s last IP and join their timeline'
 test('the gift button opens a form, and its answer gifts that many', async () => {
   const { redis, v } = await seeded();
   const given = [];
-  const deps = { redis, giftPreviews: async (ip, n) => { given.push(n); return n; } };
+  const deps = { redis, giftPreviews: async (ip, n) => { given.push(n); return n; }, resetUploads: async () => {} };
   assert.match((await respond({ type: 3, data: { custom_id: 'btk:gift:' + v.id }, ...MEMBER }, deps)).data.content, /Only server admins/);
   const modal = await respond({ type: 3, data: { custom_id: 'btk:gift:' + v.id }, ...ADMIN }, deps);
   assert.equal(modal.type, 9);
