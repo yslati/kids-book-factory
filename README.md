@@ -72,6 +72,27 @@ If `PREVIEW_TOKEN_SECRET` is unset the feature is simply off: every token is tre
 
 **Marketing tag.** When a *verified* customer gets a `429` on `/preview`, `lib/customer-tag.js` adds the tag `preview-limit-hit` to them via Admin GraphQL `tagsAdd`. This needs the **`write_customers`** scope on the Shopify app (in addition to `read_products`). The call is fire-and-forget inside a `try/catch` - a missing scope or a Shopify outage logs and is otherwise invisible to the shopper.
 
+## Domains and where covers live
+
+| Address | What it serves |
+|---|---|
+| `https://api.booktokids.com` | This backend (Vercel; DNS at Spaceship, A `api` → 76.76.21.21). The storefront's **Backend URL**, the pixel's `/events`, the Judge.me webhook. `kids-book-factory.vercel.app` still answers: the Shopify order webhook, Discord's interactions endpoint and the Judge.me webhook registered on 2026-12-05 still use it, and need no change |
+| `https://images.booktokids.com` | Covers, through a `vercel.json` rewrite to the R2 bucket: `/previews/<file>` and `/orders/<file>` only (never `photos/`), cached a year on Vercel's CDN and in browsers (A `images` → 76.76.21.21) |
+| `https://s.booktokids.com` | Short share links (`api/share.js`) |
+
+R2 folders: `previews/` every generated cover (no deletion rule), `orders/` a
+copy of every ordered cover under the same file name (kept for good),
+`photos/` parents' photos (deleted after 30 days). The order webhook copies an
+order's covers to `orders/` as it arrives (`lib/ordered-covers.js`, a copy
+inside R2); `/api/cron/covers` catches any missed in the last week, and
+`?all=1` goes through every order (it can pass the 60 s limit; run it again and
+it carries on, skipping covers already copied). All past orders were copied on
+2026-12-06 (84 orders, 115 covers; the three August test orders' previews were
+gone). Orders keep the bucket link in `_preview_url`; to show a cover from our
+own address, keep the file name and swap the start for
+`https://images.booktokids.com/previews/` or `/orders/`. The storefront's
+review and My previews pages do this.
+
 ## Endpoints
 
 - `POST /api/upload-url` - validate + presign an R2 PUT.
@@ -188,7 +209,7 @@ Renaming and re-tagging use the bot (`DISCORD_BOT_TOKEN` with Manage Threads); w
 
 Every new Judge.me review gets a card in #reviews (`lib/webhooks/judgeme.js`, `lib/review-feed.js`): stars, book, text, first name, photos and videos, and two buttons, **5% code (photo)** and **15% code (video)** (green when the review has that media). A button makes one single-use Shopify code for that review (`lib/review-codes.js`): `THANKS5-…` or `THANKS15-…`, any book, valid 183 days, not combined with other discounts, tied to the reviewer's Shopify customer when their email has one. The card then shows the code and the email to send it to, and both buttons turn off; the action goes to #logs. Admins only; one code per review. The card never shows the email before a code is made.
 
-Setup: in Judge.me → Settings → Integrations → Developers, copy the **private API token** into Vercel as `JUDGEME_PRIVATE_TOKEN` (production, sensitive); set `DISCORD_CHANNEL_REVIEWS` to the channel's id; the bot (`DISCORD_BOT_TOKEN`) needs View Channel, Send Messages and Embed Links there; the Shopify app needs the `write_discounts` scope. Redeploy, then run `/btk reviews-hook` once: it registers Judge.me's `review/created` webhook to `https://api.booktokids.com/judgeme-webhook` (`JUDGEME_WEBHOOK_URL` overrides it). Webhooks are signed with the private token; a bad signature gets `401`. Reviews are kept 200 days (`kbf:review:<id>`).
+Setup: in Judge.me → Settings → Integrations → Developers, copy the **private API token** into Vercel as `JUDGEME_PRIVATE_TOKEN` (production, sensitive); set `DISCORD_CHANNEL_REVIEWS` to the channel's id; the bot (`DISCORD_BOT_TOKEN`) needs View Channel, Send Messages and Embed Links there; the Shopify app needs the `write_discounts` scope. Redeploy, then run `/btk reviews-hook` once: it registers Judge.me's `review/created` webhook to `https://api.booktokids.com/judgeme-webhook` (`JUDGEME_WEBHOOK_URL` overrides it). The one registered on 2026-12-05 points at `https://kids-book-factory.vercel.app/judgeme-webhook`, which still works; running the command again would add the new address as a second webhook (each review is still posted once). Webhooks are signed with the private token; a bad signature gets `401`. Reviews are kept 200 days (`kbf:review:<id>`).
 
 ### #custom-generation: custom story requests
 
