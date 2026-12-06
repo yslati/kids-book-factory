@@ -88,7 +88,7 @@ inside R2); `/api/cron/covers` catches any missed in the last week, and
 `?all=1` goes through every order (it can pass the 60 s limit; run it again and
 it carries on, skipping covers already copied). All past orders were copied on
 2026-12-06 (84 orders, 115 covers; the three August test orders' previews were
-gone). Orders keep the bucket link in `_preview_url`; to show a cover from our
+gone). New covers are handed out on `COVERS_BASE_URL` (`https://images.booktokids.com`, `lib/r2.js` `coverUrl`), so previews, carts and orders hold that address; photos keep the bucket address (`R2_PUBLIC_BASE_URL`). Orders placed before 2026-12-06 keep the bucket link in `_preview_url`; to show a cover from our
 own address, keep the file name and swap the start for
 `https://images.booktokids.com/previews/` or `/orders/`. The storefront's
 review and My previews pages do this.

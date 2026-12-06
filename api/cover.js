@@ -4,7 +4,7 @@
 // Its link is what the cart and the order hold, so it must keep working.
 // No origin check: <img> tags, Discord, the sheet and the print team load it.
 
-import { publicUrl } from '../lib/r2.js';
+import { coverUrl } from '../lib/r2.js';
 import { getRedis } from '../lib/redis.js';
 import { COVER_KEY, readPendingCover } from '../lib/cover-store.js';
 import { withReporting } from '../lib/report.js';
@@ -26,6 +26,6 @@ async function handler(req, res) {
     return res.status(200).send(cover.body);
   }
   res.setHeader('Cache-Control', 'public, max-age=86400');
-  res.setHeader('Location', publicUrl(key));
+  res.setHeader('Location', coverUrl(key));
   return res.status(302).end();
 }

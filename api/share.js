@@ -15,6 +15,7 @@
 //
 // Links live 30 days in Upstash, like the covers they point at (lib/share-store.js).
 
+import { coverBases } from '../lib/r2.js';
 import { isbot } from 'isbot';
 import { waitUntil } from '@vercel/functions';
 import { allowedOrigins, applyCors, isOriginAllowed } from '../lib/cors.js';
@@ -34,7 +35,7 @@ import { resolveAudience } from '../lib/audience.js';
 import { recordBotVisit } from '../lib/bot-feed.js';
 
 const SHARE_BASE = shareBase();
-const COVER_BASE = process.env.R2_PUBLIC_BASE_URL || '';
+const COVER_BASE = coverBases();
 // #previews cards per link; later opens are only counted.
 const OPEN_POSTS = 5;
 
