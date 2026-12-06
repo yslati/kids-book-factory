@@ -10,7 +10,7 @@
 // and quantities leave the pixel: never customer details, other query
 // parameters or line item properties, which carry the child's name.
 
-const ENDPOINT = 'https://kids-book-factory.vercel.app/events';
+const ENDPOINT = 'https://api.booktokids.com/events';
 
 // Campaign tags and ad click ids; must match SOURCE_PARAMS in lib/traffic-source.js.
 const SOURCE_PARAMS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'gclid', 'gbraid', 'wbraid', 'fbclid', 'ttclid', 'msclkid', 'epik', 'sccid', 'twclid', 'li_fat_id'];
