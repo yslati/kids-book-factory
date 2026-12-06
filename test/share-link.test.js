@@ -127,3 +127,13 @@ test('a generation id that is not one is dropped', () => {
   const t = parseShareTarget(STORE + '/pages/create-your-book?s=' + payload({ n: 'Emma', g: '../x' }), OPTS);
   assert.equal(t.generationId, '');
 });
+
+test('a cover on any of our cover addresses is the preview image', () => {
+  const page = 'https://booktokids.com/pages/create-your-book?s=';
+  const payload = (u) => Buffer.from(JSON.stringify({ n: 'Emma', u, g: 'k3x9p2m7q1' })).toString('base64url');
+  const opts = { allowedOrigins: ['https://booktokids.com'], coverBase: ['https://images.booktokids.com', 'https://pub-abc.r2.dev'] };
+  for (const u of ['https://images.booktokids.com/previews/a_b.jpg', 'https://pub-abc.r2.dev/previews/a_b.jpg']) {
+    assert.equal(parseShareTarget(page + payload(u), opts).coverUrl, u);
+  }
+  assert.equal(parseShareTarget(page + payload('https://evil.test/previews/a.jpg'), opts).coverUrl, '');
+});
