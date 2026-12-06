@@ -85,7 +85,7 @@ If `PREVIEW_TOKEN_SECRET` is unset the feature is simply off: every token is tre
 - `GET /api/cron/higgsfield` - Vercel cron, posts the daily Higgsfield account check to #higgsfield.
 - `GET /api/cron/fal` and `GET /api/cron/openai` - Vercel crons, the daily fal and OpenAI account checks (#fal, #openai).
 - `GET /api/cover?key=previews/…` - a cover R2 refused when it was made: served from Upstash, then redirected to R2 (`lib/cover-store.js`).
-- `GET /api/cron/covers` - Vercel cron, moves those covers to R2 once a day.
+- `GET /api/cron/covers` - Vercel cron, moves those covers to R2 once a day, then copies to `orders/` in R2 any cover of the last week's orders the order webhook missed (the webhook copies each order's covers as it arrives; `lib/ordered-covers.js`; `?all=1` goes through every order). Covers are served at `https://images.booktokids.com/previews/…` and `/orders/…`: a `vercel.json` rewrite to the bucket, cached for a year on Vercel's CDN. Only those two folders are reachable there, never `photos/`.
 - All the `GET /api/cron/<job>` URLs are one function, `api/cron/[job].js` (the Hobby plan allows 12 functions per deployment); each job is in `lib/cron/<job>.js`.
 
 ## Discord channels
