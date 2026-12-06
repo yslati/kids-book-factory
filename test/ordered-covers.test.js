@@ -3,7 +3,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { coverKey, keepOrderedCovers, orderedKey, orderQuery } from '../lib/ordered-covers.js';
+import { coverKey, keepCoversOfOrder, keepOrderedCovers, orderedKey, orderQuery } from '../lib/ordered-covers.js';
 
 const R2 = 'https://pub-abc.r2.dev/previews/emma_5_en_the-winning-goal_k3x9p2m7q1.jpg';
 
@@ -42,4 +42,24 @@ test('copies each ordered cover once, across pages, and reports missing ones', a
   assert.deepEqual(seenCursors, [null, 'c1']);
   assert.deepEqual(copies, [['previews/a.jpg', 'orders/a.jpg']]);
   assert.deepEqual(result, { orders: 2, covers: 3, copied: 1, missing: ['#2 previews/gone.jpg'] });
+});
+
+test('an order webhook copies its covers at once', async () => {
+  const stored = new Set(['previews/a.jpg']);
+  const copies = [];
+  const payload = {
+    name: '#btk-2000',
+    line_items: [
+      { properties: [{ name: "Child's name", value: 'Emma' }, { name: '_preview_url', value: 'https://pub-abc.r2.dev/previews/a.jpg' }] },
+      { properties: [{ name: '_preview_url', value: 'https://pub-abc.r2.dev/previews/gone.jpg' }] },
+      { properties: [] },
+      { title: 'Gift card' }
+    ]
+  };
+  const done = await keepCoversOfOrder(payload, {
+    head: async (k) => (stored.has(k) ? { size: 1 } : null),
+    copy: async (from, to) => { copies.push([from, to]); stored.add(to); }
+  });
+  assert.deepEqual(copies, [['previews/a.jpg', 'orders/a.jpg']]);
+  assert.deepEqual(done, { copied: 1, missing: ['previews/gone.jpg'] });
 });
