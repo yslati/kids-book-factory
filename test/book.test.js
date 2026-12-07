@@ -6,11 +6,11 @@ import sharp from 'sharp';
 
 process.env.BOOK_DPI = '150';
 process.env.R2_PUBLIC_BASE_URL = 'https://r2.example';
-const { units, coverLayout, bindingOf, PAGE_MM, px } = await import('../lib/book/spec.js');
+const { units, coverLayout, bindingOf, trimOf, PAGE_MM, px } = await import('../lib/book/spec.js');
 const { readPlan, planPrompt } = await import('../lib/book/plan.js');
 const { artPrompt, cutToUnit } = await import('../lib/book/art.js');
 const { bookPdf } = await import('../lib/book/pdf.js');
-const { orderBody } = await import('../lib/book/gelato.js');
+const { orderBody, productUid } = await import('../lib/book/gelato.js');
 const { Status, approveBook, bookKey, runStep, startBooks, resumeStalled, reviewMessage } = await import('../lib/book/job.js');
 
 function memoryRedis() {
@@ -65,6 +65,8 @@ test('the book is page 1, 15 facing pairs, page 32 and the back cover', () => {
   assert.equal(bindingOf('Hardcover'), 'hardcover');
   assert.equal(bindingOf('Softcover / English'), 'softcover');
   assert.equal(bindingOf('Default Title'), '');
+  assert.equal(trimOf(productUid('hardcover')), 200);
+  assert.equal(trimOf(productUid('softcover')), 140);
 });
 
 test('the cover layout spans every area Gelato names', () => {
@@ -112,16 +114,17 @@ test('the PDF is the cover spread, a blank, 32 pages and a blank', async () => {
   const box = (PAGE_MM / 25.4) * 72;
   assert.ok(text.includes('/MediaBox [0 0 ' + box.toFixed(4).replace(/\.?0+$/, '')) || text.includes('/MediaBox [0 0 ' + box));
   assert.ok(px(PAGE_MM) > 1000);
+  const soft = await bookPdf({ front: await solid(300, 300), art, layout: coverLayout(HARDCOVER), trim: 140 });
+  assert.match(soft.pdf.toString('latin1'), /\/MediaBox \[0 0 413\.85/);
 });
 
 test('the Gelato order has one PDF per book and the shipping address', () => {
-  process.env.GELATO_PRODUCT_HARDCOVER = 'photobooks-hardcover_x';
-  const body = orderBody(
+    const body = orderBody(
     { number: 'BTK-1047', email: 'a@b.c', customerId: '9', shipping: { name: 'Ada Lovelace', address1: '1 Road', city: 'Leeds', zip: 'LS1', countryCode: 'GB', provinceCode: '' } },
     [{ itemId: '01', binding: 'hardcover', pdfUrl: 'https://r2.example/books/x.pdf' }]
   );
   assert.equal(body.orderType, 'draft');
-  assert.equal(body.items[0].productUid, 'photobooks-hardcover_x');
+  assert.match(body.items[0].productUid, /^photobooks-hardcover_pf_200x200-mm/);
   assert.deepEqual(body.items[0].files, [{ type: 'default', url: 'https://r2.example/books/x.pdf' }]);
   assert.equal(body.items[0].pageCount, 32);
   assert.equal(body.shippingAddress.firstName, 'Ada');
