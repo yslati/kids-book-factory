@@ -345,3 +345,19 @@ test('upscaleImage asks SeedVR2 for 2.5x and prices the output megapixels', asyn
   assert.ok(Math.abs(out.cost - 0.0131072) < 1e-9);
   await assert.rejects(upscaleImage('x', { subscribe: async () => ({ data: {} }), fetchImpl }), /upscale-empty/);
 });
+
+test('book links use our images address when it is set', async () => {
+  const { bookUrl, publicUrl } = await import('../lib/r2.js');
+  const before = process.env.COVERS_BASE_URL;
+  process.env.COVERS_BASE_URL = 'https://images.booktokids.com/';
+  try {
+    assert.equal(bookUrl('books/x/01/a.pdf'), 'https://images.booktokids.com/books/x/01/a.pdf');
+    const msg = reviewMessage({ itemId: '01', orderId: '1', item: { child_name: 'Mia', product_title: 'Moon' }, binding: 'hardcover', pdfKey: 'books/x/01/a.pdf', sheetKey: 'books/x/01/pages.jpg', frontKey: 'books/x/01/front.jpg', foldPx: 40 });
+    assert.match(msg.content, /https:\/\/images\.booktokids\.com\/books\/x\/01\/a\.pdf/);
+    assert.equal(msg.embeds[0].image.url, 'https://images.booktokids.com/books/x/01/pages.jpg');
+    assert.ok(!publicUrl('books/x/01/a.pdf').startsWith('https://images.booktokids.com'));
+  } finally {
+    if (before === undefined) delete process.env.COVERS_BASE_URL;
+    else process.env.COVERS_BASE_URL = before;
+  }
+});
