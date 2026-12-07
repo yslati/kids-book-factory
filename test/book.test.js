@@ -200,8 +200,10 @@ test('a step that keeps failing stops the book with a Retry card; stalled books 
   await startBooks(redis, { id: 9, name: '#btk-9', line_items: [{ product_id: 1, title: 'B', variant_title: 'Softcover', quantity: 1, properties: [{ name: '_photo_url', value: 'https://r2.example/p.jpg' }, { name: '_preview_url', value: 'https://r2.example/c.jpg' }] }] },
     { details: async () => ({}), kick: async (k) => queue.push(k), post: async () => {} });
   const cards = [];
-  const deps = { plan: async () => { throw new Error('plan-openai-500'); }, kick: async (k) => queue.push(k), card: async (_r, b, o) => cards.push(o), now: () => 0 };
+  const deps = { plan: async () => { throw new Error('plan-openai-500'); }, kick: async (k) => queue.push(k), card: async (_r, b, o) => cards.push(o), now: () => 0, sleep: async (ms) => waits.push(ms) };
+  const waits = [];
   while (queue.length) await runStep(redis, queue.shift(), deps);
+  assert.deepEqual(waits, [20000, 40000], 'waits longer after each failure, none after the last');
   const book = await redis.get(bookKey('9', '01'));
   assert.equal(book.status, Status.failed);
   assert.equal(book.resume, Status.planning);
