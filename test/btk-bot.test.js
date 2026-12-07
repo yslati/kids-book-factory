@@ -415,3 +415,40 @@ test('shareCover stores the image as a JPEG preview cover', async () => {
   assert.ok(out.coverUrl.endsWith(stored[0].key));
   assert.equal(out.shareUrl, '', 'no link without Redis');
 });
+
+test('/btk book and the Make the book button start an order\'s books for admins only', async () => {
+  const redis = fakeRedis();
+  const later = [];
+  const started = [];
+  const payload = { id: 19104799523066, name: '#BTK-1084' };
+  const deps = {
+    redis,
+    later: (p) => later.push(p),
+    orderPayload: async (n) => (String(n).replace(/^#?(btk-)?/i, '') === '1084' ? payload : null),
+    startOrder: async (_r, p, by) => { started.push([p.name, by]); return ['k1']; }
+  };
+  const cmd = (number, who = ADMIN) => run({ name: 'btk', options: [{ name: 'book', options: [{ name: 'number', value: number }] }] }, deps, who);
+  assert.match((await cmd('1084', MEMBER)).content, /Only server admins/);
+  assert.match((await cmd('9999')).content, /No order `9999` in Shopify/);
+  assert.equal(started.length, 0);
+  const ok = await cmd('#btk-1084');
+  assert.match(ok.content, /Starting the books of \*\*#BTK-1084\*\*/);
+  assert.equal(ok.flags, 64);
+  await Promise.all(later);
+  assert.deepEqual(started, [['#BTK-1084', 'shark']]);
+
+  // The button in the order's post: started once, then disabled with who pressed it.
+  const message = { content: '📕 Automatic book production is off…', components: [{ type: 1, components: [{ type: 2, style: 1, label: 'Make the book', custom_id: 'btk:bookstart:BTK-1084' }] }] };
+  const press = await respond({ type: 3, data: { custom_id: 'btk:bookstart:BTK-1084' }, message, ...ADMIN }, deps);
+  assert.equal(press.type, 7);
+  assert.match(press.data.content, /Started by shark\./);
+  assert.equal(press.data.components[0].components[0].disabled, true);
+  await Promise.all(later);
+  assert.equal(started.length, 2);
+  const guest = await respond({ type: 3, data: { custom_id: 'btk:bookstart:BTK-1084' }, message, ...MEMBER }, deps);
+  assert.equal(guest.type, 4);
+  assert.match(guest.data.content, /Only server admins/);
+  const bad = await respond({ type: 3, data: { custom_id: 'btk:bookstart:a b' }, message, ...ADMIN }, deps);
+  assert.match(bad.data.content, /out of date/);
+  assert.ok(COMMAND.options.some((o) => o.name === 'book'));
+});

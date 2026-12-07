@@ -403,3 +403,32 @@ test('paintWrap asks for the whole wrap at once and returns it at the model size
   assert.deepEqual([meta.width, meta.height], [2048, 1104]);
   assert.equal(out.cost, 0.11);
 });
+
+test('starting by hand: the offer button, and a note when nothing new starts', async () => {
+  const { offerStart, startOfferMessage, startOrder } = await import('../lib/book/job.js');
+  const payload = { id: 555, name: '#BTK-1047' };
+  const msg = startOfferMessage(payload);
+  assert.equal(msg.components[0].components[0].custom_id, 'btk:bookstart:BTK-1047');
+  assert.match(msg.content, /Automatic book production is off/);
+
+  // Without the bot the note goes out by webhook in the order's post, naming the command.
+  const posts = [];
+  const redis = { get: async () => null };
+  const before = process.env.DISCORD_BOT_TOKEN;
+  delete process.env.DISCORD_BOT_TOKEN;
+  try {
+    assert.equal(await offerStart(redis, payload, { post: async (ch, m) => posts.push([ch, m]) }), false);
+  } finally {
+    if (before !== undefined) process.env.DISCORD_BOT_TOKEN = before;
+  }
+  assert.equal(posts[0][0], 'orders');
+  assert.deepEqual(posts[0][1].thread, { key: '555', name: 'BTK-1047' });
+  assert.match(posts[0][1].content, /\/btk book BTK-1047/);
+
+  const notes = [];
+  const post = async (ch, m) => notes.push(m.content);
+  assert.deepEqual(await startOrder(redis, payload, 'shark', { start: async () => ['k'], post }), ['k']);
+  assert.equal(notes.length, 0);
+  assert.deepEqual(await startOrder(redis, payload, 'shark', { start: async () => [], post }), []);
+  assert.match(notes[0], /shark asked to make the book, but nothing new started/);
+});
