@@ -9,9 +9,9 @@ process.env.R2_PUBLIC_BASE_URL = 'https://r2.example';
 const { units, coverLayout, bindingOf, trimOf, PAGE_MM, px } = await import('../lib/book/spec.js');
 const { readPlan, planContent, planPrompt } = await import('../lib/book/plan.js');
 const { artPrompt, cutToUnit } = await import('../lib/book/art.js');
-const { bookPdf } = await import('../lib/book/pdf.js');
+const { MIN_DPI, artDpi, bookPdf, effectiveDpi } = await import('../lib/book/pdf.js');
 const { orderBody, productUid } = await import('../lib/book/gelato.js');
-const { Status, approveBook, automationOn, bookKey, nextStep, pdfName, progressMessage, runStep, showProgress, startBooks, resumeStalled, reviewMessage, switchFromSettings } = await import('../lib/book/job.js');
+const { Status, approveBook, dpiLine, automationOn, bookKey, nextStep, pdfName, progressMessage, runStep, showProgress, startBooks, resumeStalled, reviewMessage, switchFromSettings } = await import('../lib/book/job.js');
 
 function memoryRedis() {
   const kv = new Map();
@@ -184,6 +184,8 @@ test('an order makes each book step by step, then waits for approval and sends b
   assert.ok(boxes.includes(JSON.stringify({ left: 17, top: 17, width: 206, height: 291 })), 'back face');
   assert.ok(boxes.includes(JSON.stringify({ left: 8, top: 17, width: 206, height: 291 })), 'front face');
   assert.ok(one.cost > 1.8 + 0.1, 'painting is costed');
+  assert.equal(one.dpi.p01, 25);
+  assert.match(reviewMessage(one).content, /⚠️ Resolution: under 300 dpi, will print soft: everything/);
   assert.deepEqual(Object.keys(one.flags), ['s04']);
   assert.equal(cards.filter((c) => c[1] === Status.review).length, 2);
   assert.match(reviewMessage(one).content, /do not approve before checking: pages 4–5/);
@@ -303,4 +305,23 @@ test('the preview fold is found, redrawn and blended back; the rest of the cover
   assert.ok((await px(5, 100))[0] > 230, 'the fold strip is the redrawn art');
   assert.ok((await px(100, 100))[2] > 80 && (await px(100, 100))[0] < 50, 'past the blend the original stays');
   assert.equal((await printCover(await solid(W, W), { edit: async () => { throw new Error('not called'); } })).foldPx, 0);
+});
+
+test('effective DPI is the artwork\'s own pixels per printed inch', async () => {
+  assert.equal(MIN_DPI, 300);
+  assert.equal(await effectiveDpi(await solid(1024, 1024), 206, 206), 126);
+  assert.equal(await effectiveDpi(await solid(2432, 2432), 206, 206), 300);
+  // A spread fills two trims plus two bleeds across, one page plus bleeds high.
+  const art = { p01: await solid(1024, 1024), s02: await solid(2048, 1024), back: await solid(1024, 1024) };
+  const dpi = await artDpi({ front: await solid(1024, 1024), art, layout: coverLayout(HARDCOVER), trim: 200 });
+  assert.deepEqual(Object.keys(dpi).sort(), ['back', 'front', 'p01', 's02']);
+  assert.equal(dpi.s02, 126);
+  assert.equal(dpi.front, Math.round(1024 / (291 / 25.4)));
+});
+
+test('the review card shows the lowest DPI and what is under 300', () => {
+  assert.match(dpiLine({ front: 320, p01: 410 }), /^✅ Resolution: every page and the cover at least 300 dpi \(lowest 320\)/);
+  assert.equal(dpiLine({ front: 320, p01: 126, s02: 280 }), '⚠️ Resolution: under 300 dpi, will print soft: page 1 126, pages 2–3 280. Lowest 126 dpi.');
+  assert.match(dpiLine({ front: 120, p01: 126 }), /everything \(cover and all pages\)/);
+  assert.match(dpiLine(undefined), /not measured/);
 });
