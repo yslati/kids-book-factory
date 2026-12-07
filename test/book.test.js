@@ -99,7 +99,7 @@ test('prompts quote parent text as data and keep family off-page', () => {
   assert.match(a, /"""\nMia ran.\n"""/);
   assert.match(a, /Reference image 4 is the previous page/);
   assert.doesNotMatch(a, /will be cut off/, 'spreads are drawn at 2:1, nothing is cropped');
-  assert.match(a, /yellow raincoat\. Where this description and the cover differ/);
+  assert.match(a, /yellow raincoat\. Where this description and the cover differ in the hair/);
 });
 
 test('drawn art is cut to the unit shape', async () => {
