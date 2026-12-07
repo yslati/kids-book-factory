@@ -162,7 +162,7 @@ test('an order makes each book step by step, then waits for approval and sends b
     check: async (_jpeg, text) => ({ ok: text !== 'Text s04', problems: 'misspelt' }),
     dims: async () => HARDCOVER,
     upscale: async (url) => { upscaled.push(url); const m = await sharp(stored.get(url)).metadata(); return { jpeg: await solid(Math.round(m.width * 2.5), Math.round(m.height * 2.5)), cost: 0.01 }; },
-    wrap: async (_img, box, panel) => { wraps.push([box, panel]); return { image: await solid(Math.round(panel.width), Math.round(panel.height)), cost: 0.05 }; },
+    wrap: async (_back, _front, size) => { wraps.push(size); return { image: await solid(Math.round(size.width), Math.round(size.height), '#334455'), cost: 0.05 }; },
     put: async (key, body) => { stored.set('https://r2.example/' + key, body); },
     load: async (url) => stored.get(url) || solid(300, 300),
     kick: async (k) => queue.push(k),
@@ -180,15 +180,14 @@ test('an order makes each book step by step, then waits for approval and sends b
   assert.ok(one.pdfKey.endsWith('/BTK-1047-01-Mia-Hardcover-Complete.pdf'));
   assert.equal(pdfName({ number: 'BTK-1047', itemId: '02', binding: 'softcover', item: { child_name: 'Zoé Anne' } }), 'BTK-1047-02-Zoe-Anne-Softcover-Complete.pdf');
   assert.ok(stored.has('https://r2.example/' + one.pdfKey));
-  // Hardcover panels are painted around the art, which reaches the board edge.
-  assert.equal(wraps.length, 4);
-  const boxes = wraps.map(([box]) => JSON.stringify(box));
-  assert.ok(boxes.includes(JSON.stringify({ left: 17, top: 17, width: 206, height: 291 })), 'back face');
-  assert.ok(boxes.includes(JSON.stringify({ left: 8, top: 17, width: 206, height: 291 })), 'front face');
-  assert.ok(one.cost > 1.8 + 0.1, 'painting is costed');
-  // 18 artworks and the cover upscaled once each, in batches, and costed.
-  assert.equal(upscaled.length, 2 * 19);
-  assert.equal(new Set(upscaled).size, 2 * 19);
+  // One wrap per book, painted around both covers, which reach the board edge.
+  assert.equal(wraps.length, 2);
+  assert.deepEqual(wraps[0], { width: 468, height: 325, backFace: { left: 17, top: 17, width: 206, height: 291 }, frontFace: { left: 245, top: 17, width: 206, height: 291 } });
+  assert.ok(one.wrapKey.endsWith('hires/wrap.jpg'));
+  assert.ok(one.cost > 1.8 + 0.05, 'painting is costed');
+  // 18 artworks, the cover and the wrap upscaled once each, and costed.
+  assert.equal(upscaled.length, 2 * 20);
+  assert.equal(new Set(upscaled).size, 2 * 20);
   assert.equal(Object.keys(one.hires).length, 18);
   assert.ok(one.frontKey.endsWith('hires/front.jpg'));
   assert.equal(one.dpi.p01, 62);
@@ -360,4 +359,47 @@ test('book links use our images address when it is set', async () => {
     if (before === undefined) delete process.env.COVERS_BASE_URL;
     else process.env.COVERS_BASE_URL = before;
   }
+});
+
+test('with a painted wrap the spine comes from the wrap, matched to the covers, with no strip or hard edge', async () => {
+  const { coverSpread, coverFaces } = await import('../lib/book/pdf.js');
+  const layout = coverLayout(HARDCOVER);
+  const wrap = await sharp({ create: { width: 468, height: 325, channels: 3, background: '#20a040' } }).jpeg().toBuffer();
+  const front = await solid(300, 300, '#ff0000');
+  const back = await solid(300, 300, '#0000ff');
+  const spread = await coverSpread(front, back, layout, { wrap });
+  const { data, info } = await sharp(spread).raw().toBuffer({ resolveWithObject: true });
+  const at = (mmX, mmY) => { const i = (px(mmY) * info.width + px(mmX)) * info.channels; return [data[i], data[i + 1], data[i + 2]]; };
+  const dist = (a, b) => Math.hypot(...a.map((v, k) => v - b[k]));
+  const near = (c, t) => dist(c, t) < 40;
+  const faces = coverFaces(layout);
+  assert.ok(near(at(340, 160), [0xff, 0, 0]), 'front art kept');
+  assert.ok(near(at(120, 160), [0, 0, 0xff]), 'back art kept');
+  // Next to each cover the wrap takes that cover's colour; far away its own.
+  assert.ok(dist(at(faces.back.left - 1, 160), [0, 0, 0xff]) < dist(at(faces.back.left - 1, 160), [0x20, 0xa0, 0x40]), 'matched to the back');
+  assert.ok(dist(at(faces.front.left - 1, 160), [0xff, 0, 0]) < dist(at(faces.front.left - 1, 160), [0x20, 0xa0, 0x40]), 'matched to the front');
+  // The spine is a blend, not the front's edge colour (the old strip) and not a flat band.
+  const spine = at(234, 160);
+  assert.ok(!near(spine, [0xff, 0, 0]) && !near(spine, [0, 0, 0xff]), 'no colour strip');
+  assert.ok(dist(at(230, 160), at(238, 160)) > 20, 'the spine shades from back to front');
+});
+
+test('paintWrap asks for the whole wrap at once and returns it at the model size', async () => {
+  const { paintWrap } = await import('../lib/book/cover.js');
+  const calls = [];
+  const edit = async (images, prompt, opts) => {
+    calls.push({ prompt, opts });
+    const [w, h] = opts.size.split('x').map(Number);
+    const png = await sharp({ create: { width: w, height: h, channels: 3, background: '#556677' } }).png().toBuffer();
+    return { url: 'data:image/png;base64,' + png.toString('base64'), cost: 0.11 };
+  };
+  const size = { width: 458, height: 246, backFace: { left: 17, top: 17, width: 201, height: 212 }, frontFace: { left: 240, top: 17, width: 201, height: 212 } };
+  const out = await paintWrap(await solid(200, 200), await solid(200, 200), size, { edit });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].opts.size, '2048x1104');
+  assert.ok(calls[0].opts.mask);
+  assert.match(calls[0].prompt, /No solid band, stripe, vertical line, seam/);
+  const meta = await sharp(out.image).metadata();
+  assert.deepEqual([meta.width, meta.height], [2048, 1104]);
+  assert.equal(out.cost, 0.11);
 });
