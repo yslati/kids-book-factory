@@ -155,11 +155,13 @@ test('an order makes each book step by step, then waits for approval and sends b
   const cards = [];
   const stored = new Map();
   const wraps = [];
+  const upscaled = [];
   const deps = {
     plan: async () => ({ plan: plan() }),
     draw: async (item, p, unit) => ({ jpeg: await solid(unit.kind === 'spread' ? 400 : 200, 200), cost: 0.1 }),
     check: async (_jpeg, text) => ({ ok: text !== 'Text s04', problems: 'misspelt' }),
     dims: async () => HARDCOVER,
+    upscale: async (url) => { upscaled.push(url); const m = await sharp(stored.get(url)).metadata(); return { jpeg: await solid(Math.round(m.width * 2.5), Math.round(m.height * 2.5)), cost: 0.01 }; },
     wrap: async (_img, box, panel) => { wraps.push([box, panel]); return { image: await solid(Math.round(panel.width), Math.round(panel.height)), cost: 0.05 }; },
     put: async (key, body) => { stored.set('https://r2.example/' + key, body); },
     load: async (url) => stored.get(url) || solid(300, 300),
@@ -184,7 +186,12 @@ test('an order makes each book step by step, then waits for approval and sends b
   assert.ok(boxes.includes(JSON.stringify({ left: 17, top: 17, width: 206, height: 291 })), 'back face');
   assert.ok(boxes.includes(JSON.stringify({ left: 8, top: 17, width: 206, height: 291 })), 'front face');
   assert.ok(one.cost > 1.8 + 0.1, 'painting is costed');
-  assert.equal(one.dpi.p01, 25);
+  // 18 artworks and the cover upscaled once each, in batches, and costed.
+  assert.equal(upscaled.length, 2 * 19);
+  assert.equal(new Set(upscaled).size, 2 * 19);
+  assert.equal(Object.keys(one.hires).length, 18);
+  assert.ok(one.frontKey.endsWith('hires/front.jpg'));
+  assert.equal(one.dpi.p01, 62);
   assert.match(reviewMessage(one).content, /⚠️ Resolution: under 300 dpi, will print soft: everything/);
   assert.deepEqual(Object.keys(one.flags), ['s04']);
   assert.equal(cards.filter((c) => c[1] === Status.review).length, 2);
@@ -324,4 +331,17 @@ test('the review card shows the lowest DPI and what is under 300', () => {
   assert.equal(dpiLine({ front: 320, p01: 126, s02: 280 }), '⚠️ Resolution: under 300 dpi, will print soft: page 1 126, pages 2–3 280. Lowest 126 dpi.');
   assert.match(dpiLine({ front: 120, p01: 126 }), /everything \(cover and all pages\)/);
   assert.match(dpiLine(undefined), /not measured/);
+});
+
+test('upscaleImage asks SeedVR2 for 2.5x and prices the output megapixels', async () => {
+  const { upscaleImage, UPSCALE_MODEL } = await import('../lib/book/upscale.js');
+  const calls = [];
+  const subscribe = async (model, opts) => { calls.push([model, opts.input]); return { data: { image: { url: 'https://fal/out.jpg', width: 5120, height: 2560 } } }; };
+  const fetchImpl = async () => ({ ok: true, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer });
+  const out = await upscaleImage('https://r2/a.jpg', { subscribe, fetchImpl });
+  assert.equal(calls[0][0], UPSCALE_MODEL);
+  assert.deepEqual(calls[0][1], { image_url: 'https://r2/a.jpg', upscale_factor: 2.5, output_format: 'jpg' });
+  assert.equal(out.jpeg.length, 3);
+  assert.ok(Math.abs(out.cost - 0.0131072) < 1e-9);
+  await assert.rejects(upscaleImage('x', { subscribe: async () => ({ data: {} }), fetchImpl }), /upscale-empty/);
 });
