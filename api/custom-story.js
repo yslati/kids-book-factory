@@ -17,8 +17,8 @@
 //   1. Verify origin + the one-time pass from /upload-url (else Turnstile).
 //   2. Read the reference cover from Shopify by its product handle, crop the
 //      photo to the face (lib/child-photo.js) and refuse a covered face
-//      (lib/face-check.js), then charge the custom-story limit (2 a day) and
-//      the shared per-IP backstop.
+//      (lib/face-check.js), then charge one generation from the allowance
+//      shared with /preview (lib/ratelimit.js chargeGeneration).
 //   3. Generate through the same model chain as previews (lib/generate.js)
 //      with the custom prompt (lib/custom-prompt.js).
 //   4. Re-encode and store the cover in R2 as
@@ -34,7 +34,7 @@ import { applyCors, isOriginAllowed } from '../lib/cors.js';
 import { verifyTurnstile } from '../lib/turnstile.js';
 import { redeemPreviewPass } from '../lib/preview-pass.js';
 import { getRedis } from '../lib/redis.js';
-import { checkRateLimit, clientIp } from '../lib/ratelimit.js';
+import { chargeGeneration, checkRateLimit, clientIp } from '../lib/ratelimit.js';
 import { isBlocked } from '../lib/blocklist.js';
 import { publicUrl, r2Configured } from '../lib/r2.js';
 import { flushPendingCovers, storeCover } from '../lib/cover-store.js';
@@ -110,10 +110,8 @@ async function generate(req, res, body, startedAt) {
   }
 
   // The photo is prepared and its face checked first, so a refused photo
-  // costs no generation. Then the custom story's own daily allowance (2), so
-  // trying an idea doesn't use up the product previews, plus the per-IP
-  // backstop shared with /preview, which caps what one machine can spend on
-  // both together.
+  // costs no generation. Then one generation from the allowance shared with
+  // /preview, gifted previews included.
   const customer = verifyCustomerToken(body);
   const asker = visitorOf(req);
   if (await isBlocked(getRedis(), { id: asker.id, ip: asker.ip, customer: customer.valid ? customer.customerId : '' })) {
@@ -128,10 +126,9 @@ async function generate(req, res, body, startedAt) {
   const refused = faceCheckError(face, { tooSmall: faceTooSmall(photo) });
   const traits = (face && face.traits) || NO_TRAITS;
   if (!refused) {
-    const rl = await checkRateLimit(req, customer.valid ? 'custom-cust' : 'custom', customer.valid ? customer.customerId : null);
-    const capped = await checkRateLimit(req, 'preview-ip-cap');
-    if (!rl.success || !capped.success) {
-      waitUntil(logStep(getRedis(), visitorOf(req), { kind: Step.limit, text: 'no custom stories left today' }));
+    const allowed = await chargeGeneration(req, customer);
+    if (!allowed.success) {
+      waitUntil(logStep(getRedis(), visitorOf(req), { kind: Step.limit, text: 'no generations left today' }));
       return res.status(429).json({ error: 'rate-limited', login_required: !customer.valid, remaining: 0 });
     }
   }

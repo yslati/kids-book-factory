@@ -30,11 +30,11 @@ async function spend(times, req, customer, check) {
   return out;
 }
 
-test('the allowance is 4 a day, 2 more once signed in, and 2 custom stories', () => {
+test('the allowance is 4 a day, 2 more once signed in, custom stories included', () => {
   assert.equal(LIMITS.preview.tokens, 4);
   assert.equal(LIMITS['preview-bonus'].tokens, 2);
-  assert.equal(LIMITS.custom.tokens, 2);
-  assert.equal(LIMITS['custom-cust'].tokens, 2);
+  assert.equal(LIMITS.custom, undefined);
+  assert.equal(LIMITS['custom-cust'], undefined);
   assert.equal(LIMITS['preview-cust'], undefined);
 });
 
