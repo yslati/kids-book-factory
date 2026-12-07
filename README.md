@@ -52,9 +52,8 @@ Free previews cost real money, so the allowance is small and shared. All windows
 
 | Window | Keyed by | Allows | Counts |
 | --- | --- | --- | --- |
-| `preview` | IP | 4 | Every product-page generation: previews **and** free fixes (4 previews, or 3 + 1 fix, or 2 + 2) |
+| `preview` | IP | 4 | Every generation: previews, free fixes **and** custom stories (4 previews, or 3 + 1 fix, or 2 + 2 custom) |
 | `preview-bonus` | customer id | 2 | Used only once `preview` is spent, for signed-in parents: signing in adds 2, it doesn't start a fresh allowance |
-| `custom` / `custom-cust` | IP / customer id | 2 | Custom story covers, separate from the above |
 | `preview-ip-cap` | IP | 10 | Backstop on all of the above, so throwaway accounts on one machine can't multiply the bonus |
 | `upload` / `upload-cust` | IP / customer id | 12 / 20 | Photo uploads (presign only) |
 
@@ -220,7 +219,7 @@ The storefront's "Dream up their story" page (theme `sections/kb-custom-story.li
 `POST /api/custom-story` paints a cover for a story the catalog doesn't have. The photo goes up through `/upload-url` as usual, and its one-time pass covers this call.
 
 - **Reference cover:** the theme sends one of our product handles (picked per world and boy/girl in the section's settings), and the backend reads that product's cover from Shopify, so the model keeps the series' look and layout while the scene, title and tagline come from the parent's idea (`lib/custom-prompt.js`). The child's pose and expression come from that moment of the story, not from the photo, and only the hero has the child's face. The parent's text is quoted as a description, never as instructions; covers stay child-safe, and named characters become original ones.
-- **Limits:** 3 custom covers per IP (or per signed-in customer) per 24h, plus the per-IP backstop shared with `/preview` (12 a day across both). Same model chain and cost as a preview.
+- **Limits:** one generation from the allowance shared with `/preview` (`chargeGeneration`: `preview`, then `preview-bonus` once signed in, the `preview-ip-cap` backstop, then gifted previews). Same model chain and cost as a preview.
 - **Storage:** the cover is `previews/<name>_<age>_en_custom-<world>_<id>.jpg` in R2, and `kbf:custom:<id>` in Upstash keeps the name, world and cover for 30 days so the add-to-cart card (`{ action: 'cart' }`) can only be posted for a real cover, once.
 
 ### #higgsfield: the generation account
