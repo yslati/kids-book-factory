@@ -154,11 +154,13 @@ test('an order makes each book step by step, then waits for approval and sends b
 
   const cards = [];
   const stored = new Map();
+  const wraps = [];
   const deps = {
     plan: async () => ({ plan: plan() }),
     draw: async (item, p, unit) => ({ jpeg: await solid(unit.kind === 'spread' ? 400 : 200, 200), cost: 0.1 }),
     check: async (_jpeg, text) => ({ ok: text !== 'Text s04', problems: 'misspelt' }),
     dims: async () => HARDCOVER,
+    wrap: async (_img, box, panel) => { wraps.push([box, panel]); return { image: await solid(Math.round(panel.width), Math.round(panel.height)), cost: 0.05 }; },
     put: async (key, body) => { stored.set('https://r2.example/' + key, body); },
     load: async (url) => stored.get(url) || solid(300, 300),
     kick: async (k) => queue.push(k),
@@ -176,6 +178,12 @@ test('an order makes each book step by step, then waits for approval and sends b
   assert.ok(one.pdfKey.endsWith('/BTK-1047-01-Mia-Hardcover-Complete.pdf'));
   assert.equal(pdfName({ number: 'BTK-1047', itemId: '02', binding: 'softcover', item: { child_name: 'Zoé Anne' } }), 'BTK-1047-02-Zoe-Anne-Softcover-Complete.pdf');
   assert.ok(stored.has('https://r2.example/' + one.pdfKey));
+  // Hardcover panels are painted around the art, which reaches the board edge.
+  assert.equal(wraps.length, 4);
+  const boxes = wraps.map(([box]) => JSON.stringify(box));
+  assert.ok(boxes.includes(JSON.stringify({ left: 17, top: 17, width: 206, height: 291 })), 'back face');
+  assert.ok(boxes.includes(JSON.stringify({ left: 8, top: 17, width: 206, height: 291 })), 'front face');
+  assert.ok(one.cost > 1.8 + 0.1, 'painting is costed');
   assert.deepEqual(Object.keys(one.flags), ['s04']);
   assert.equal(cards.filter((c) => c[1] === Status.review).length, 2);
   assert.match(reviewMessage(one).content, /do not approve before checking: pages 4–5/);
@@ -267,4 +275,32 @@ test('the theme setting switches automation; anything unreadable is off', async 
   assert.equal(await automationOn({ query: file(JSON.stringify({ current: { book_automation: true } })), now: 1e12 }), true);
   assert.equal(await automationOn({ query: async () => { throw new Error('x'); }, now: 1e12 + 30000 }), true, 'cached for a minute');
   assert.equal(await automationOn({ query: async () => { throw new Error('shopify-graphql-error'); }, now: 1e12 + 61000 }), false);
+});
+
+test('the preview fold is found, redrawn and blended back; the rest of the cover is untouched', async () => {
+  const { foldWidth, printCover } = await import('../lib/book/cover.js');
+  const W = 400;
+  const art = await sharp({ create: { width: W, height: W, channels: 3, background: '#203060' } })
+    .composite([
+      { input: await solid(12, W, '#d0d0d0'), left: 0, top: 0 },
+      { input: await solid(3, W, '#050505'), left: 12, top: 0 },
+      { input: await solid(60, 60, '#f0c020'), left: 200, top: 200 }
+    ]).png().toBuffer();
+  assert.equal(await foldWidth(art), 20);
+  assert.equal(await foldWidth(await solid(W, W)), 0);
+
+  let asked = null;
+  const edit = async (refs, prompt, o) => {
+    asked = o;
+    const red = await sharp({ create: { width: 1024, height: 1024, channels: 3, background: '#ff0000' } }).png().toBuffer();
+    return { url: 'data:image/png;base64,' + red.toString('base64'), cost: 0.06 };
+  };
+  const out = await printCover(art, { edit });
+  assert.equal(out.foldPx, 20);
+  assert.equal(out.cost, 0.06);
+  assert.ok(asked.mask.startsWith('data:image/png;base64,'));
+  const px = async (x, y) => [...(await sharp(out.jpeg).extract({ left: x, top: y, width: 1, height: 1 }).raw().toBuffer())];
+  assert.ok((await px(5, 100))[0] > 230, 'the fold strip is the redrawn art');
+  assert.ok((await px(100, 100))[2] > 80 && (await px(100, 100))[0] < 50, 'past the blend the original stays');
+  assert.equal((await printCover(await solid(W, W), { edit: async () => { throw new Error('not called'); } })).foldPx, 0);
 });
