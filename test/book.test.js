@@ -11,7 +11,7 @@ const { readPlan, planPrompt } = await import('../lib/book/plan.js');
 const { artPrompt, cutToUnit } = await import('../lib/book/art.js');
 const { bookPdf } = await import('../lib/book/pdf.js');
 const { orderBody, productUid } = await import('../lib/book/gelato.js');
-const { Status, approveBook, automationOn, bookKey, pdfName, runStep, startBooks, resumeStalled, reviewMessage, switchFromSettings } = await import('../lib/book/job.js');
+const { Status, approveBook, automationOn, bookKey, pdfName, progressMessage, runStep, showProgress, startBooks, resumeStalled, reviewMessage, switchFromSettings } = await import('../lib/book/job.js');
 
 function memoryRedis() {
   const kv = new Map();
@@ -188,6 +188,10 @@ test('an order makes each book step by step, then waits for approval and sends b
   assert.equal(sent[0].length, 2);
   assert.equal((await redis.get(bookKey('555', '01'))).status, Status.submitted);
   assert.match(await approveBook(redis, '555', '01', 'admin', { create }), /Already sent/);
+
+  const done = await redis.get(bookKey('555', '01'));
+  assert.deepEqual(done.history.map((h) => h.status), ['planning', 'drawing', 'building', 'review', 'approved', 'submitted']);
+  assert.match(progressMessage(done).content, /Now:\*\* 📦 Sent to Gelato as a draft `g-1`/);
 });
 
 test('a step that keeps failing stops the book with a Retry card; stalled books restart', async () => {
@@ -210,6 +214,24 @@ test('a step that keeps failing stops the book with a Retry card; stalled books 
   const kicked = [];
   assert.equal(await resumeStalled(redis, { kick: async (k) => kicked.push(k), now: 60 * 60 * 1000 }), 1);
   assert.deepEqual(kicked, [bookKey('9', '01')]);
+});
+
+test('each book has one status message, posted once and then edited', async () => {
+  const book = { orderId: '7', number: 'BTK-7', itemId: '01', binding: 'hardcover', item: { child_name: 'Mia', product_title: 'Moon' }, status: Status.drawing, unit: 3, tries: 1, cost: 0.5, flags: {}, history: [{ status: 'planning', at: 0 }, { status: 'drawing', at: 60000 }] };
+  assert.match(progressMessage(book).content, /Drawing the pages: pages 6–7 \(4 of 18\), redraw 1/);
+  assert.match(progressMessage(book).content, /<t:0:t> → 🎨 <t:60:t>/);
+  const posts = [];
+  const edits = [];
+  const post = async (channel, msg, o) => { posts.push([channel, msg, o]); return { id: 'm1', channel_id: 'th1' }; };
+  const edit = async (...a) => { edits.push(a); return true; };
+  assert.equal(await showProgress(book, { post, edit }), true);
+  assert.deepEqual(book.progress, { id: 'm1', thread: 'th1' });
+  assert.deepEqual(posts[0][2], { wait: true });
+  assert.equal(await showProgress(book, { post, edit }), false);
+  assert.equal(posts.length, 1);
+  assert.deepEqual(edits[0].slice(0, 2), ['orders', 'm1']);
+  assert.deepEqual(edits[0][3], { threadId: 'th1' });
+  assert.equal(await showProgress(book, { post: async () => { throw new Error('down'); }, edit: async () => { throw new Error('down'); } }), false);
 });
 
 test('the theme setting switches automation; anything unreadable is off', async () => {
