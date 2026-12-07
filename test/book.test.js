@@ -7,11 +7,11 @@ import sharp from 'sharp';
 process.env.BOOK_DPI = '150';
 process.env.R2_PUBLIC_BASE_URL = 'https://r2.example';
 const { units, coverLayout, bindingOf, trimOf, PAGE_MM, px } = await import('../lib/book/spec.js');
-const { readPlan, planPrompt } = await import('../lib/book/plan.js');
+const { readPlan, planContent, planPrompt } = await import('../lib/book/plan.js');
 const { artPrompt, cutToUnit } = await import('../lib/book/art.js');
 const { bookPdf } = await import('../lib/book/pdf.js');
 const { orderBody, productUid } = await import('../lib/book/gelato.js');
-const { Status, approveBook, automationOn, bookKey, pdfName, progressMessage, runStep, showProgress, startBooks, resumeStalled, reviewMessage, switchFromSettings } = await import('../lib/book/job.js');
+const { Status, approveBook, automationOn, bookKey, nextStep, pdfName, progressMessage, runStep, showProgress, startBooks, resumeStalled, reviewMessage, switchFromSettings } = await import('../lib/book/job.js');
 
 function memoryRedis() {
   const kv = new Map();
@@ -98,7 +98,8 @@ test('prompts quote parent text as data and keep family off-page', () => {
   assert.match(a, /fold runs down the vertical centre/);
   assert.match(a, /"""\nMia ran.\n"""/);
   assert.match(a, /Reference image 4 is the previous page/);
-  assert.match(a, /top and bottom 13% of the image will be cut off/);
+  assert.doesNotMatch(a, /will be cut off/, 'spreads are drawn at 2:1, nothing is cropped');
+  assert.match(a, /yellow raincoat\. Where this description and the cover differ/);
 });
 
 test('drawn art is cut to the unit shape', async () => {
@@ -234,6 +235,25 @@ test('each book has one status message, posted once and then edited', async () =
   assert.deepEqual(edits[0].slice(0, 2), ['orders', 'm1']);
   assert.deepEqual(edits[0][3], { threadId: 'th1' });
   assert.equal(await showProgress(book, { post: async () => { throw new Error('down'); }, edit: async () => { throw new Error('down'); } }), false);
+});
+
+test('the planner sees the cover and the photo; steps go out through QStash', async () => {
+  const content = planContent({ ...ITEM, assets: { front_cover: 'https://img/c.jpg', child_photo: 'https://img/p.jpg' } });
+  assert.deepEqual(content.slice(1).map((c) => c.image_url.url), ['https://img/c.jpg', 'https://img/p.jpg']);
+  assert.match(content[0].text, /read off the approved cover/);
+
+  const calls = [];
+  const fetchImpl = async (url, init) => { calls.push([url, init.headers]); return { ok: true }; };
+  process.env.BOOK_WORKER_URL = 'https://api.example';
+  process.env.CRON_SECRET = 's3';
+  process.env.QSTASH_TOKEN = 'q';
+  await nextStep('k1', { fetchImpl });
+  delete process.env.QSTASH_TOKEN;
+  await nextStep('k1', { fetchImpl });
+  assert.equal(calls[0][0], 'https://qstash.upstash.io/v2/publish/https://api.example/api/cron/book');
+  assert.equal(calls[0][1]['Upstash-Forward-Authorization'], 'Bearer s3');
+  assert.equal(calls[1][0], 'https://api.example/api/cron/book');
+  delete process.env.BOOK_WORKER_URL;
 });
 
 test('the theme setting switches automation; anything unreadable is off', async () => {
