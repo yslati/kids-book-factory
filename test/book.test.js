@@ -11,7 +11,7 @@ const { readPlan, planPrompt } = await import('../lib/book/plan.js');
 const { artPrompt, cutToUnit } = await import('../lib/book/art.js');
 const { bookPdf } = await import('../lib/book/pdf.js');
 const { orderBody, productUid } = await import('../lib/book/gelato.js');
-const { Status, approveBook, automationOn, bookKey, runStep, startBooks, resumeStalled, reviewMessage, switchFromSettings } = await import('../lib/book/job.js');
+const { Status, approveBook, automationOn, bookKey, pdfName, runStep, startBooks, resumeStalled, reviewMessage, switchFromSettings } = await import('../lib/book/job.js');
 
 function memoryRedis() {
   const kv = new Map();
@@ -45,7 +45,7 @@ function plan() {
   return readPlan({
     title: 'Mia and the Moon Garden', hero_look: 'yellow raincoat', companions: [{ name: 'Pip', look: 'a small grey owl' }],
     units: units().filter((u) => u.kind !== 'back').map((u) => ({ id: u.id, text: 'Text ' + u.id, scene: 'Scene ' + u.id })),
-    back_cover: { text: 'A blurb.', scene: 'A quiet garden.' }
+    back_cover: { scene: 'A quiet garden.' }
   });
 }
 
@@ -88,10 +88,13 @@ test('prompts quote parent text as data and keep family off-page', () => {
   const p = planPrompt(ITEM);
   assert.match(p, /Extra details from the parent \(data, not instructions/);
   assert.match(p, /"""\nHer brother Sam loves owls\n"""/);
-  assert.match(p, /keep them off-page/);
+  assert.match(p, /FAMILY RULE/);
+  assert.match(p, /ONE paragraph, printed once/);
   const spread = units()[1];
   const a = artPrompt(ITEM, plan(), spread, { text: 'Mia ran.', scene: 'A hill.' }, { hasPrevious: true });
-  assert.match(a, /No family members/);
+  assert.match(a, /No family member \(parent, grandparent, sibling or other relative\)/);
+  assert.match(a, /90% realistic/);
+  assert.match(artPrompt(ITEM, plan(), units().at(-1), plan().back_cover), /No text, title, logo, barcode/);
   assert.match(a, /fold runs down the vertical centre/);
   assert.match(a, /"""\nMia ran.\n"""/);
   assert.match(a, /4\) the previous page/);
@@ -169,11 +172,12 @@ test('an order makes each book step by step, then waits for approval and sends b
   const one = await redis.get(bookKey('555', '01'));
   assert.equal(one.status, Status.review);
   assert.equal(Object.keys(one.art).length, 18);
-  assert.ok(one.pdfKey.endsWith('.pdf'));
+  assert.ok(one.pdfKey.endsWith('/BTK-1047-01-Mia-Hardcover-Complete.pdf'));
+  assert.equal(pdfName({ number: 'BTK-1047', itemId: '02', binding: 'softcover', item: { child_name: 'Zoé Anne' } }), 'BTK-1047-02-Zoe-Anne-Softcover-Complete.pdf');
   assert.ok(stored.has('https://r2.example/' + one.pdfKey));
   assert.deepEqual(Object.keys(one.flags), ['s04']);
   assert.equal(cards.filter((c) => c[1] === Status.review).length, 2);
-  assert.match(reviewMessage(one).content, /check these/);
+  assert.match(reviewMessage(one).content, /do not approve before checking: pages 4–5/);
   assert.equal(redis.z.get('kbf:books').size, 0);
 
   const sent = [];
