@@ -66,7 +66,7 @@ test('the book is page 1, 15 facing pairs, page 32 and the back cover', () => {
   assert.equal(bindingOf('Softcover / English'), 'softcover');
   assert.equal(bindingOf('Default Title'), '');
   assert.equal(trimOf(productUid('hardcover')), 200);
-  assert.equal(trimOf(productUid('softcover')), 140);
+  assert.equal(trimOf(productUid('softcover')), 200);
 });
 
 test('the cover layout spans every area Gelato names', () => {
