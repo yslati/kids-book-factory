@@ -97,7 +97,7 @@ test('prompts quote parent text as data and keep family off-page', () => {
   assert.match(artPrompt(ITEM, plan(), units().at(-1), plan().back_cover), /No text, title, logo, barcode/);
   assert.match(a, /fold runs down the vertical centre/);
   assert.match(a, /"""\nMia ran.\n"""/);
-  assert.match(a, /4\) the previous page/);
+  assert.match(a, /Reference image 4 is the previous page/);
   assert.match(a, /top and bottom 13% of the image will be cut off/);
 });
 
