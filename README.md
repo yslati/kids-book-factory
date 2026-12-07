@@ -106,7 +106,23 @@ review and My previews pages do this.
 - `GET /api/cron/fal` and `GET /api/cron/openai` - Vercel crons, the daily fal and OpenAI account checks (#fal, #openai).
 - `GET /api/cover?key=previews/…` - a cover R2 refused when it was made: served from Upstash, then redirected to R2 (`lib/cover-store.js`).
 - `GET /api/cron/covers` - Vercel cron, moves those covers to R2 once a day, then copies to `orders/` in R2 any cover of the last week's orders the order webhook missed (the webhook copies each order's covers as it arrives; `lib/ordered-covers.js`; `?all=1` goes through every order). Covers are served at `https://images.booktokids.com/previews/…` and `/orders/…`: a `vercel.json` rewrite to the bucket, cached for a year on Vercel's CDN. Only those two folders are reachable there, never `photos/`.
+- `POST /api/cron/book` - the book worker (see [Book automation](#book-automation)); `GET` is its daily cron.
 - All the `GET /api/cron/<job>` URLs are one function, `api/cron/[job].js` (the Hobby plan allows 12 functions per deployment); each job is in `lib/cron/<job>.js`.
+
+## Book automation
+
+After a purchase, each book of the order is made from its #orders print sheet (`orderSheet()` in `lib/order-feed.js`) and the production checklist, in `lib/book/`:
+
+1. **Plan** (`plan.js`, `gpt-5.4`): the whole 32-page story first: page 1, the 15 facing pairs 2-3 to 30-31, page 32, the back-cover blurb; the words in the book's language, each picture's scene in English. Parent text is quoted as data. Family members named by the parent appear in the words only, never in a picture.
+2. **Art** (`art.js`, the GPT Image cover model, `high`): 18 images in story order, each from the approved cover, the child's photo, the product's interior sample (its 2nd image) and the previous page, with the words lettered into the picture. A vision model (`gpt-5.4-mini`) reads the lettering back; a mismatch is redrawn up to twice, then flagged on the review card.
+3. **PDF** (`pdf.js`): Gelato's photo-book layout: page 1 the cover spread (back, spine, front, sized by Gelato's cover-dimensions API for the binding's product), page 2 blank, the 32 story pages at 206 mm square (3 mm bleed), a blank last page; 300 dpi. The front cover is the parent's preview as it is (logo included), fitted to the front content area and mirrored into the wrap. Facing pairs are split so the trimmed halves meet at the fold.
+4. **Review**: the bot posts the PDF link and a page overview in the order's #orders post with **Approve and send to Gelato**. When every book of the order is approved they go to Gelato as one order (`gelato.js`), a **draft** unless `GELATO_ORDER_TYPE=order`.
+
+Each step is one call to `POST /api/cron/book` (Bearer `CRON_SECRET`), which answers 202 and runs in `waitUntil` (up to 300 s), then calls the next. State is in Redis (`kbf:book:<orderId>:<item>`), files in R2 under `books/<order>-<random>/`. A step that fails 3 times stops the book with a **Retry** button; the daily `GET /api/cron/book` restarts any book that went quiet for 20 minutes.
+
+Starting: with `BOOK_AUTOMATION=on` the order webhook starts every book that has a cover, a photo and a Hardcover/Softcover variant. By hand: `POST /api/cron/book {"order":"1047"}`. Without the bot in #orders the card has no buttons; approve with `POST /api/cron/book {"approve":{"order":"<Shopify order id>","item":"01"}}`.
+
+Needs `OPENAI_KEY`, R2, Upstash, `GELATO_API_KEY`, `GELATO_PRODUCT_HARDCOVER` / `GELATO_PRODUCT_SOFTCOVER` (see `.env.example`). Not yet checked against a real order: the pageCount Gelato wants (`GELATO_PAGE_COUNT`), the 200×200 cover dimensions, and how the art looks. The PDF is a standard PDF with RGB JPEGs, not PDF/X-4. OpenAI images are 1024-1536 px and are scaled up to 300 dpi.
 
 ## Discord channels
 
@@ -313,3 +329,5 @@ Vercel/R2/Upstash/Turnstile free tiers, plus about $0.069 per preview when OpenA
 | Cover review | `gpt-5.4-mini` | ~1,600 / ~215 | ~$0.0022 |
 
 A refused photo costs about $0.004 and makes no cover. When all three cover attempts run and are billed, a preview costs up to ~$0.19. The tiered limits above cap the worst case at 12 previews/day per IP, i.e. ~$0.85 normally and ~$2.30 at most. The OpenAI daily check posts the exact spend per cover.
+
+A book (estimate, not yet measured): 18 `high` images at several times a `medium` cover's price, roughly $3-5, plus redraws and a few cents of text and checks; the exact art cost is on each review card. Each book keeps ~20-40 MB in R2 (art + PDF), so R2's free 10 GB holds a few hundred books.

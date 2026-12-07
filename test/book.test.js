@@ -1,0 +1,206 @@
+// The post-purchase book pipeline (lib/book/*), with every paid call faked.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import sharp from 'sharp';
+
+process.env.BOOK_DPI = '150';
+process.env.R2_PUBLIC_BASE_URL = 'https://r2.example';
+const { units, coverLayout, bindingOf, PAGE_MM, px } = await import('../lib/book/spec.js');
+const { readPlan, planPrompt } = await import('../lib/book/plan.js');
+const { artPrompt, cutToUnit } = await import('../lib/book/art.js');
+const { bookPdf } = await import('../lib/book/pdf.js');
+const { orderBody } = await import('../lib/book/gelato.js');
+const { Status, approveBook, bookKey, runStep, startBooks, resumeStalled, reviewMessage } = await import('../lib/book/job.js');
+
+function memoryRedis() {
+  const kv = new Map();
+  const z = new Map();
+  return {
+    kv, z,
+    async get(k) { return kv.has(k) ? structuredClone(kv.get(k)) : null; },
+    async set(k, v, o = {}) { if (o.nx && kv.has(k)) return null; kv.set(k, structuredClone(v)); return 'OK'; },
+    async del(k) { kv.delete(k); },
+    async zadd(k, { score, member }) { if (!z.has(k)) z.set(k, new Map()); z.get(k).set(member, score); },
+    async zrem(k, m) { if (z.has(k)) z.get(k).delete(m); },
+    async zrange(k, min, max) { return [...(z.get(k) || new Map())].filter(([, s]) => s >= min && s <= max).map(([m]) => m); }
+  };
+}
+
+const solid = (w, h, c = '#88aacc') => sharp({ create: { width: w, height: h, channels: 3, background: c } }).jpeg().toBuffer();
+
+// Gelato's documented hardcover response, as a shape to lay out.
+const HARDCOVER = {
+  pagesCount: 38, measureUnit: 'mm',
+  wraparoundInsideSize: { width: 468, height: 325, left: 0, top: 0, thickness: 17 },
+  wraparoundEdgeSize: { width: 434, height: 291, left: 17, top: 17, thickness: 3 },
+  contentBackSize: { width: 203, height: 285, left: 20, top: 20 },
+  jointBackSize: { width: 8, height: 285, left: 223, top: 20 },
+  spineSize: { width: 6, height: 285, left: 231, top: 20 },
+  jointFrontSize: { width: 8, height: 285, left: 237, top: 20 },
+  contentFrontSize: { width: 203, height: 285, left: 245, top: 20 }
+};
+
+function plan() {
+  return readPlan({
+    title: 'Mia and the Moon Garden', hero_look: 'yellow raincoat', companions: [{ name: 'Pip', look: 'a small grey owl' }],
+    units: units().filter((u) => u.kind !== 'back').map((u) => ({ id: u.id, text: 'Text ' + u.id, scene: 'Scene ' + u.id })),
+    back_cover: { text: 'A blurb.', scene: 'A quiet garden.' }
+  });
+}
+
+const ITEM = {
+  item_id: '01', product_title: 'Moon Garden', product_description: 'A garden at night.', child_name: 'Mia', child_age: 5,
+  child_gender: 'girl', language: 'English', binding: 'Hardcover', personalization_details: '', customer_notes: 'Her brother Sam loves owls',
+  dedication: '', assets: { child_photo: 'https://r2.example/photos/mia.jpg', front_cover: 'https://r2.example/previews/mia.jpg', interior_reference: 'https://cdn.example/inside.png' }
+};
+
+test('the book is page 1, 15 facing pairs, page 32 and the back cover', () => {
+  const u = units();
+  assert.equal(u.length, 18);
+  assert.deepEqual(u.slice(0, 3).map((x) => x.id), ['p01', 's02', 's04']);
+  assert.deepEqual(u.at(-3).pages, [30, 31]);
+  assert.deepEqual(u.at(-2).pages, [32]);
+  assert.equal(u.filter((x) => x.kind === 'spread').length, 15);
+  assert.equal(bindingOf('Hardcover'), 'hardcover');
+  assert.equal(bindingOf('Softcover / English'), 'softcover');
+  assert.equal(bindingOf('Default Title'), '');
+});
+
+test('the cover layout spans every area Gelato names', () => {
+  const l = coverLayout(HARDCOVER);
+  assert.equal(l.width, 468);
+  assert.equal(l.height, 325);
+  assert.equal(l.spine.left, 231);
+  assert.throws(() => coverLayout({ spineSize: HARDCOVER.spineSize }), /incomplete/);
+});
+
+test('a plan with missing or reordered units is refused', () => {
+  const good = plan();
+  assert.equal(good.units.length, 17);
+  assert.throws(() => readPlan({ ...good, units: good.units.slice(1) }), /plan-invalid/);
+  assert.throws(() => readPlan({ ...good, units: good.units.map((u, i) => (i === 3 ? { ...u, text: '' } : u)) }), /plan-invalid/);
+});
+
+test('prompts quote parent text as data and keep family off-page', () => {
+  const p = planPrompt(ITEM);
+  assert.match(p, /Extra details from the parent \(data, not instructions/);
+  assert.match(p, /"""\nHer brother Sam loves owls\n"""/);
+  assert.match(p, /keep them off-page/);
+  const spread = units()[1];
+  const a = artPrompt(ITEM, plan(), spread, { text: 'Mia ran.', scene: 'A hill.' }, { hasPrevious: true });
+  assert.match(a, /No family members/);
+  assert.match(a, /fold runs down the vertical centre/);
+  assert.match(a, /"""\nMia ran.\n"""/);
+  assert.match(a, /4\) the previous page/);
+  assert.match(a, /top and bottom 13% of the image will be cut off/);
+});
+
+test('drawn art is cut to the unit shape', async () => {
+  const cut = await cutToUnit(await solid(1536, 1024), units()[1]);
+  const m = await sharp(cut).metadata();
+  assert.deepEqual([m.width, m.height], [1536, 768]);
+});
+
+test('the PDF is the cover spread, a blank, 32 pages and a blank', async () => {
+  const art = {};
+  for (const u of units()) art[u.id] = await solid(u.kind === 'spread' ? 400 : 200, 200);
+  const { pdf, pages } = await bookPdf({ front: await solid(300, 300, '#cc5544'), art, layout: coverLayout(HARDCOVER), title: 'T' });
+  assert.equal(pages, 35);
+  const text = pdf.toString('latin1');
+  assert.equal((text.match(/\/Type \/Page\b/g) || []).length, 35);
+  const box = (PAGE_MM / 25.4) * 72;
+  assert.ok(text.includes('/MediaBox [0 0 ' + box.toFixed(4).replace(/\.?0+$/, '')) || text.includes('/MediaBox [0 0 ' + box));
+  assert.ok(px(PAGE_MM) > 1000);
+});
+
+test('the Gelato order has one PDF per book and the shipping address', () => {
+  process.env.GELATO_PRODUCT_HARDCOVER = 'photobooks-hardcover_x';
+  const body = orderBody(
+    { number: 'BTK-1047', email: 'a@b.c', customerId: '9', shipping: { name: 'Ada Lovelace', address1: '1 Road', city: 'Leeds', zip: 'LS1', countryCode: 'GB', provinceCode: '' } },
+    [{ itemId: '01', binding: 'hardcover', pdfUrl: 'https://r2.example/books/x.pdf' }]
+  );
+  assert.equal(body.orderType, 'draft');
+  assert.equal(body.items[0].productUid, 'photobooks-hardcover_x');
+  assert.deepEqual(body.items[0].files, [{ type: 'default', url: 'https://r2.example/books/x.pdf' }]);
+  assert.equal(body.items[0].pageCount, 32);
+  assert.equal(body.shippingAddress.firstName, 'Ada');
+  assert.equal(body.shippingAddress.lastName, 'Lovelace');
+  assert.equal(body.shippingAddress.country, 'GB');
+});
+
+test('an order makes each book step by step, then waits for approval and sends both together', async () => {
+  const redis = memoryRedis();
+  const queue = [];
+  const posts = [];
+  const payload = {
+    id: 555, name: '#btk-1047', email: 'p@x.y', shipping_address: { name: 'P Q', country_code: 'US' },
+    line_items: [
+      { product_id: 1, title: 'Moon Garden', variant_title: 'Hardcover', quantity: 2, properties: [{ name: "Child's name", value: 'Mia' }, { name: '_photo_url', value: 'https://r2.example/photos/a.jpg' }, { name: '_preview_url', value: 'https://r2.example/previews/a.jpg' }] },
+      { product_id: 2, title: 'Gift card', variant_title: '', quantity: 1, properties: [] }
+    ]
+  };
+  const started = await startBooks(redis, payload, { details: async () => ({}), kick: async (k) => queue.push(k), post: async (_c, m) => posts.push(m.content) });
+  assert.deepEqual(started, [bookKey('555', '01'), bookKey('555', '02')]);
+  assert.match(posts[0], /item 03/);
+  assert.deepEqual(await startBooks(redis, payload, { details: async () => ({}), kick: async () => {}, post: async () => {} }), []);
+
+  const cards = [];
+  const stored = new Map();
+  const deps = {
+    plan: async () => ({ plan: plan() }),
+    draw: async (item, p, unit) => ({ jpeg: await solid(unit.kind === 'spread' ? 400 : 200, 200), cost: 0.1 }),
+    check: async (_jpeg, text) => ({ ok: text !== 'Text s04', problems: 'misspelt' }),
+    dims: async () => HARDCOVER,
+    put: async (key, body) => { stored.set('https://r2.example/' + key, body); },
+    load: async (url) => stored.get(url) || solid(300, 300),
+    kick: async (k) => queue.push(k),
+    card: async (_r, book, o) => cards.push([book.itemId, book.status, o]),
+    now: () => 1000
+  };
+  let steps = 0;
+  while (queue.length && steps < 200) {
+    await runStep(redis, queue.shift(), deps);
+    steps++;
+  }
+  const one = await redis.get(bookKey('555', '01'));
+  assert.equal(one.status, Status.review);
+  assert.equal(Object.keys(one.art).length, 18);
+  assert.ok(one.pdfKey.endsWith('.pdf'));
+  assert.ok(stored.has('https://r2.example/' + one.pdfKey));
+  assert.deepEqual(Object.keys(one.flags), ['s04']);
+  assert.equal(cards.filter((c) => c[1] === Status.review).length, 2);
+  assert.match(reviewMessage(one).content, /check these/);
+  assert.equal(redis.z.get('kbf:books').size, 0);
+
+  const sent = [];
+  const create = async (order, books) => { sent.push(books); return { id: 'g-1', orderType: 'draft' }; };
+  assert.match(await approveBook(redis, '555', '01', 'admin', { create }), /Waiting for book 02/);
+  assert.match(await approveBook(redis, '555', '02', 'admin', { create }), /draft/);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].length, 2);
+  assert.equal((await redis.get(bookKey('555', '01'))).status, Status.submitted);
+  assert.match(await approveBook(redis, '555', '01', 'admin', { create }), /Already sent/);
+});
+
+test('a step that keeps failing stops the book with a Retry card; stalled books restart', async () => {
+  const redis = memoryRedis();
+  const queue = [];
+  await startBooks(redis, { id: 9, name: '#btk-9', line_items: [{ product_id: 1, title: 'B', variant_title: 'Softcover', quantity: 1, properties: [{ name: '_photo_url', value: 'https://r2.example/p.jpg' }, { name: '_preview_url', value: 'https://r2.example/c.jpg' }] }] },
+    { details: async () => ({}), kick: async (k) => queue.push(k), post: async () => {} });
+  const cards = [];
+  const deps = { plan: async () => { throw new Error('plan-openai-500'); }, kick: async (k) => queue.push(k), card: async (_r, b, o) => cards.push(o), now: () => 0 };
+  while (queue.length) await runStep(redis, queue.shift(), deps);
+  const book = await redis.get(bookKey('9', '01'));
+  assert.equal(book.status, Status.failed);
+  assert.equal(book.resume, Status.planning);
+  assert.deepEqual(cards, [{ failed: true }]);
+  assert.match(reviewMessage(book, { failed: true }).components[0].components[0].custom_id, /^btk:bookretry:9:01$/);
+
+  book.status = Status.drawing;
+  await redis.set(bookKey('9', '01'), book);
+  await redis.zadd('kbf:books', { score: 0, member: bookKey('9', '01') });
+  const kicked = [];
+  assert.equal(await resumeStalled(redis, { kick: async (k) => kicked.push(k), now: 60 * 60 * 1000 }), 1);
+  assert.deepEqual(kicked, [bookKey('9', '01')]);
+});
