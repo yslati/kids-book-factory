@@ -11,7 +11,7 @@ const { readPlan, planPrompt } = await import('../lib/book/plan.js');
 const { artPrompt, cutToUnit } = await import('../lib/book/art.js');
 const { bookPdf } = await import('../lib/book/pdf.js');
 const { orderBody, productUid } = await import('../lib/book/gelato.js');
-const { Status, approveBook, bookKey, runStep, startBooks, resumeStalled, reviewMessage } = await import('../lib/book/job.js');
+const { Status, approveBook, automationOn, bookKey, runStep, startBooks, resumeStalled, reviewMessage, switchFromSettings } = await import('../lib/book/job.js');
 
 function memoryRedis() {
   const kv = new Map();
@@ -206,4 +206,17 @@ test('a step that keeps failing stops the book with a Retry card; stalled books 
   const kicked = [];
   assert.equal(await resumeStalled(redis, { kick: async (k) => kicked.push(k), now: 60 * 60 * 1000 }), 1);
   assert.deepEqual(kicked, [bookKey('9', '01')]);
+});
+
+test('the theme setting switches automation; anything unreadable is off', async () => {
+  const head = '/*\n * auto-generated\n */\n';
+  assert.equal(switchFromSettings(head + JSON.stringify({ current: { book_automation: true } })), true);
+  assert.equal(switchFromSettings(head + JSON.stringify({ current: { book_automation: false } })), false);
+  assert.equal(switchFromSettings(JSON.stringify({ current: {} })), false);
+  assert.equal(switchFromSettings(JSON.stringify({ current: 'Default', presets: { Default: { book_automation: true } } })), true);
+  assert.equal(switchFromSettings('not json'), false);
+  const file = (content) => async () => ({ themes: { nodes: [{ files: { nodes: [{ body: { content } }] } }] } });
+  assert.equal(await automationOn({ query: file(JSON.stringify({ current: { book_automation: true } })), now: 1e12 }), true);
+  assert.equal(await automationOn({ query: async () => { throw new Error('x'); }, now: 1e12 + 30000 }), true, 'cached for a minute');
+  assert.equal(await automationOn({ query: async () => { throw new Error('shopify-graphql-error'); }, now: 1e12 + 61000 }), false);
 });

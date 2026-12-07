@@ -120,7 +120,7 @@ After a purchase, each book of the order is made from its #orders print sheet (`
 
 Each step is one call to `POST /api/cron/book` (Bearer `CRON_SECRET`), which answers 202 and runs in `waitUntil` (up to 300 s), then calls the next. State is in Redis (`kbf:book:<orderId>:<item>`), files in R2 under `books/<order>-<random>/`. A step that fails 3 times stops the book with a **Retry** button; the daily `GET /api/cron/book` restarts any book that went quiet for 20 minutes.
 
-Starting: with `BOOK_AUTOMATION=on` the order webhook starts every book that has a cover, a photo and a Hardcover/Softcover variant. By hand: `POST /api/cron/book {"order":"1047"}`. Without the bot in #orders the card has no buttons; approve with `POST /api/cron/book {"approve":{"order":"<Shopify order id>","item":"01"}}`.
+Starting: when **Theme settings → Book production → Make books automatically after each order** is ticked in the published theme (read through the Admin API, needs the `read_themes` scope, checked at most once a minute; off when it can't be read), the order webhook starts every book that has a cover, a photo and a Hardcover/Softcover variant. By hand: `POST /api/cron/book {"order":"1047"}`. Without the bot in #orders the card has no buttons; approve with `POST /api/cron/book {"approve":{"order":"<Shopify order id>","item":"01"}}`.
 
 Needs `OPENAI_KEY`, R2, Upstash and `GELATO_API_KEY` (see `.env.example`). Not yet checked against a real order: the pageCount Gelato wants for 32 story pages (`GELATO_PAGE_COUNT`, 32), and how the art looks. The PDF is a standard PDF with RGB JPEGs, not PDF/X-4. OpenAI images are 1024-1536 px and are scaled up to 300 dpi.
 
