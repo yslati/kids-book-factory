@@ -139,8 +139,13 @@ test('a replacement is cut to the page and an earlier version can come back', as
 
   const html = renderReview(book, 'tok');
   assert.match(html, /Approve pages and build the PDF/);
-  assert.match(html, /Redraw with this fix/);
-  assert.match(html, /2 versions/);
+  assert.match(html, /Review one by one/);
+  const data = JSON.parse(/<script type="application\/json" id="book-data">([^<]*)<\/script>/.exec(html)[1]);
+  assert.equal(data.units.length, 18);
+  assert.deepEqual(data.units.find((u) => u.id === 'back').versions.map((v) => [v.source, v.current]), [['Drawn', true], ['Your image', false]]);
+  assert.equal(data.units.find((u) => u.id === 's04').flag, 'misspelt');
+  const sneaky = renderReview({ ...book, flags: { p01: '</script><script>alert(1)</script>' } }, 'tok');
+  assert.ok(!sneaky.includes('</script><script>alert(1)'), 'page data cannot close its script tag');
   assert.ok(html.includes('Mia &lt;b&gt;') && !html.includes('Mia <b>'), 'text is escaped');
 
   await approvePages(redis, key, 'tester', { kick: noop, progress: noop });
