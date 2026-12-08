@@ -1,0 +1,178 @@
+// The book review page (lib/book/review.js) and its actions in lib/book/job.js,
+// with every paid call faked.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import sharp from 'sharp';
+
+process.env.R2_PUBLIC_BASE_URL = 'https://r2.example';
+process.env.CRON_SECRET = 'test-secret';
+const { units } = await import('../lib/book/spec.js');
+const { readPlan } = await import('../lib/book/plan.js');
+const { fixPrompt } = await import('../lib/book/art.js');
+const { reviewToken, verifyReviewToken, reviewUrl } = await import('../lib/book/review-link.js');
+const {
+  Status, UNITS, approvePages, bookKey, imagesMessage, pickVersion, printWidth, queueFix, reopenPages, replaceUnit, runStep
+} = await import('../lib/book/job.js');
+const { renderReview, handler } = await import('../lib/book/review.js');
+
+function memoryRedis() {
+  const kv = new Map();
+  const z = new Map();
+  return {
+    async get(k) { return kv.has(k) ? structuredClone(kv.get(k)) : null; },
+    async set(k, v, o = {}) { if (o.nx && kv.has(k)) return null; kv.set(k, structuredClone(v)); return 'OK'; },
+    async del(k) { kv.delete(k); },
+    async zadd(k, { score, member }) { if (!z.has(k)) z.set(k, new Map()); z.get(k).set(member, score); },
+    async zrem(k, m) { if (z.has(k)) z.get(k).delete(m); },
+    async zrange(k, min, max) { return [...(z.get(k) || new Map())].filter(([, s]) => s >= min && s <= max).map(([m]) => m); }
+  };
+}
+
+const solid = (w, h) => sharp({ create: { width: w, height: h, channels: 3, background: '#88aacc' } }).jpeg().toBuffer();
+const noop = async () => {};
+
+const ITEM = {
+  item_id: '01', product_title: 'Moon Garden', child_name: 'Mia <b>', language: 'English', binding: 'Hardcover',
+  assets: { child_photo: 'https://r2.example/photos/mia.jpg', front_cover: 'https://r2.example/previews/mia.jpg', interior_reference: 'https://cdn.example/inside.png' }
+};
+
+function plan() {
+  return readPlan({
+    title: 'Mia and the Moon Garden', hero_look: 'yellow raincoat', companions: [],
+    units: units().filter((u) => u.kind !== 'back').map((u) => ({ id: u.id, text: 'Text ' + u.id, scene: 'Scene ' + u.id })),
+    back_cover: { scene: 'A quiet garden.' }
+  });
+}
+
+async function storedBook(redis) {
+  const key = bookKey('555', '01');
+  const art = Object.fromEntries(UNITS.map((u) => [u.id, 'books/x/01/' + u.id + '.jpg']));
+  await redis.set(key, {
+    orderId: '555', number: 'BTK-1047', itemId: '01', item: ITEM, binding: 'hardcover', status: Status.images, plan: plan(), art,
+    flags: { s04: 'misspelt' }, hires: { s04: 'books/x/01/hires/s04.jpg' }, folder: 'books/x/01/', cost: 2, history: [], wrapKey: 'books/x/01/wrap.jpg'
+  });
+  return key;
+}
+
+function fakeRes() {
+  return { headers: {}, code: 0, body: null, setHeader(k, v) { this.headers[k] = v; }, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; }, send(b) { this.body = b; return this; } };
+}
+
+test('review links are signed per book and expire', () => {
+  const t = reviewToken('555', '01', { now: 0 });
+  assert.ok(verifyReviewToken('555', '01', t, { now: 1000 }));
+  assert.ok(!verifyReviewToken('555', '02', t, { now: 1000 }), 'tied to its book');
+  assert.ok(!verifyReviewToken('555', '01', t, { now: 31 * 86400 * 1000 }), 'expires after 30 days');
+  assert.ok(!verifyReviewToken('555', '01', t.slice(0, -2) + 'xx', { now: 1000 }));
+  assert.match(reviewUrl({ orderId: '555', itemId: '01' }), /^https:\/\/api\.booktokids\.com\/review\/555\/01\?t=\d+\.[\w-]+$/);
+});
+
+test('a redraw keeps the page and changes only what the note asks', () => {
+  const p = fixPrompt(4, ' make her smile ');
+  assert.match(p, /reference image 4 is the current version/);
+  assert.ok(p.includes('"""\nmake her smile\n"""'));
+});
+
+test('a page redrawn with a note becomes the current version', async () => {
+  const redis = memoryRedis();
+  const key = await storedBook(redis);
+  assert.match(imagesMessage(await redis.get(key)).content, /Failing the automatic check: pages 4–5/);
+
+  const kicked = [];
+  await queueFix(redis, key, 's04', 'fix the spelling of moon', 'tester', { kick: async (k) => kicked.push(k) });
+  await assert.rejects(queueFix(redis, key, 's04', 'again', 'tester', { kick: noop }), /already being redrawn/);
+  await assert.rejects(queueFix(redis, key, 'zz', 'x', 'tester', { kick: noop }), /Unknown page/);
+  await assert.rejects(queueFix(redis, key, 'p01', '   ', 'tester', { kick: noop }), /Write what to change/);
+  await assert.rejects(approvePages(redis, key, 'tester', { kick: noop, progress: noop }), /Wait for the redraws/);
+  await assert.rejects(queueFix(redis, key, 'p01', 'brighter', 'tester', { kick: async () => { throw new Error('qstash-500'); } }), /could not start/);
+  assert.deepEqual((await redis.get(key)).fixes.map((f) => f.unit), ['s04'], 'a redraw that could not start is not left queued');
+  assert.deepEqual(kicked, [key]);
+
+  const fixes = [];
+  const deps = {
+    fix: async (_item, _plan, unit, _shown, currentUrl, note) => { fixes.push([unit.id, currentUrl, note]); return { jpeg: await solid(400, 200), cost: 0.2 }; },
+    check: async () => ({ ok: true, problems: '' }),
+    put: noop, kick: noop, progress: noop, now: () => 5000
+  };
+  assert.equal(await runStep(redis, key, deps), Status.images);
+  const book = await redis.get(key);
+  assert.deepEqual(fixes, [['s04', 'https://r2.example/books/x/01/s04.jpg', 'fix the spelling of moon']]);
+  assert.equal(book.fixes.length, 0);
+  assert.deepEqual(book.versions.s04.map((v) => v.source), ['drawn', 'fix']);
+  assert.equal(book.art.s04, book.versions.s04[1].key);
+  assert.ok(!book.flags.s04, 'the redraw passed the check');
+  assert.ok(!book.hires.s04, 'a new version is upscaled again');
+  assert.ok(Math.abs(book.cost - 2.2) < 1e-9);
+
+  // A failed redraw shows on the page and can be tried again.
+  await queueFix(redis, key, 'p01', 'brighter', 'tester', { kick: noop });
+  await runStep(redis, key, { ...deps, fix: async () => { throw new Error('openai-500'); } });
+  const failed = await redis.get(key);
+  assert.equal(failed.fixErrors.p01, 'openai-500');
+  assert.equal(failed.fixes.length, 0);
+  assert.equal(failed.art.p01, 'books/x/01/p01.jpg');
+});
+
+test('a replacement is cut to the page and an earlier version can come back', async () => {
+  const redis = memoryRedis();
+  const key = await storedBook(redis);
+  const puts = new Map();
+  const back = UNITS.find((u) => u.id === 'back');
+  const big = await sharp({ create: { width: printWidth(back), height: 3000, channels: 3, background: '#123456' } }).png().toBuffer();
+  await replaceUnit(redis, key, 'back', big, 'tester', { check: async () => ({ ok: false, problems: 'words found' }), put: async (k, b) => puts.set(k, b) });
+  let book = await redis.get(key);
+  const up = book.versions.back[1];
+  const meta = await sharp(puts.get(up.key)).metadata();
+  assert.equal(meta.width, meta.height, 'cut square');
+  assert.ok(up.printReady, 'wide enough to print without upscaling');
+  assert.equal(book.hires.back, up.key);
+  assert.equal(book.flags.back, 'words found');
+  assert.ok(!book.wrapKey, 'the cover wrap is painted again');
+  await assert.rejects(replaceUnit(redis, key, 'p01', Buffer.from('not an image'), 'tester', { check: async () => ({ ok: true }), put: noop }), /not an image/);
+
+  await pickVersion(redis, key, 'back', book.versions.back[0].key);
+  book = await redis.get(key);
+  assert.equal(book.art.back, 'books/x/01/back.jpg');
+  assert.ok(!book.hires.back);
+  await assert.rejects(pickVersion(redis, key, 'back', 'books/other.jpg'), /gone/);
+
+  const html = renderReview(book, 'tok');
+  assert.match(html, /Approve pages and build the PDF/);
+  assert.match(html, /Redraw with this fix/);
+  assert.match(html, /2 versions/);
+  assert.ok(html.includes('Mia &lt;b&gt;') && !html.includes('Mia <b>'), 'text is escaped');
+
+  await approvePages(redis, key, 'tester', { kick: noop, progress: noop });
+  book = await redis.get(key);
+  assert.equal(book.status, Status.building);
+  assert.equal(book.history.at(-1).status, Status.building);
+  await assert.rejects(queueFix(redis, key, 's04', 'x', 'tester', { kick: noop }), /only be changed/);
+  await redis.set(key, { ...book, status: Status.review });
+  await reopenPages(redis, key, { progress: noop });
+  assert.equal((await redis.get(key)).status, Status.images);
+});
+
+test('the page answers only signed links and refuses bad actions', async () => {
+  const redis = memoryRedis();
+  await storedBook(redis);
+  const denied = fakeRes();
+  await handler({ method: 'GET', query: { order: '555', item: '01', t: 'bad' }, headers: {} }, denied, { redis });
+  assert.equal(denied.code, 401);
+
+  const ok = fakeRes();
+  await handler({ method: 'GET', query: { order: '555', item: '01', t: reviewToken('555', '01') }, headers: {} }, ok, { redis });
+  assert.equal(ok.code, 200);
+  assert.equal(ok.headers['X-Robots-Tag'], 'noindex, nofollow');
+  assert.equal(ok.headers['Cache-Control'], 'no-store');
+  assert.match(ok.body, /BTK-1047 · book 01/);
+
+  const posted = fakeRes();
+  await handler({ method: 'POST', query: { order: '555', item: '01' }, headers: { 'content-type': 'application/json' }, body: { t: reviewToken('555', '01'), action: 'fix', unit: 'p01', note: '' } }, posted, { redis });
+  assert.equal(posted.code, 409);
+  assert.match(posted.body.error, /Write what to change/);
+
+  const tooBig = fakeRes();
+  await handler({ method: 'POST', query: { order: '555', item: '01', t: reviewToken('555', '01'), unit: 'p01' }, headers: { 'content-type': 'application/octet-stream' }, body: Buffer.alloc(4500001) }, tooBig, { redis });
+  assert.equal(tooBig.code, 413);
+});
