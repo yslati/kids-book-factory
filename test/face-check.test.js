@@ -18,6 +18,7 @@ const TRAITS = {
   hair_hidden: true,
   skin: 'fair skin',
   marks: ['gap between the front teeth', '', 'a', 'b', 'c', 'd'],
+  build: 'chubby: full round cheeks.',
   outfit: 'yellow basketball jersey, number 10.'
 };
 
@@ -59,6 +60,7 @@ test('asks mini for the verdict and for what the photo shows, both with the phot
     hairHidden: true,
     skin: 'fair skin',
     marks: ['gap between the front teeth', 'a', 'b', 'c'],
+    build: 'chubby: full round cheeks',
     outfit: 'yellow basketball jersey, number 10'
   });
   // The first call of each kind; the covered verdict is then confirmed (tested below).
@@ -68,6 +70,7 @@ test('asks mini for the verdict and for what the photo shows, both with the phot
   assert.equal(byKind.child_traits.messages[0].content[0].image_url.detail, 'high');
   const asked = byKind.child_traits.messages[0].content[1].text;
   assert.match(asked, /braces only when metal brackets are plainly visible/);
+  assert.match(asked, /a smile alone is not a dimple/);
   assert.match(asked, /in French/);
   assert.match(asked, /gender: boy or girl/);
   assert.match(asked, /headphones, earmuffs/);

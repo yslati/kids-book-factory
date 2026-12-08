@@ -172,6 +172,7 @@ test('what the photo shows goes first, as rules that win over the hero\'s look',
   assert.match(out, /- Also keep: gap between the front teeth\./);
   // Visible hair is copied; a new scene has no hero headwear to defer to.
   assert.match(withPhotoTraits('BASE', { hair: 'long brown curls' }), /- Hair: long brown curls\. Keep exactly this colour/);
+  assert.match(withPhotoTraits('BASE', { build: 'chubby: full round cheeks' }), /- Build: chubby: full round cheeks\. The hero has this same build/);
   assert.match(withPhotoTraits('BASE', TRAITS, { scene: Scene.NEW }), /unless the story gives them other headwear/);
   // Nothing to say, nothing added.
   assert.equal(withPhotoTraits('BASE', { glasses: '', headwear: '', hair: '', skin: '', marks: [] }), 'BASE');
