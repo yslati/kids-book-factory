@@ -194,6 +194,10 @@ test('while the PDF waits for approval the covers show and a page change reopens
   assert.ok(data.units[0].cover && !data.units[0].versions.length);
   assert.match(html, /data-open="front"/);
   assert.match(html, /Approve and send to Gelato/);
+  assert.equal(data.minDpi, 300);
+  const spread = data.units.find((u) => u.id === 's04');
+  assert.equal(Math.round(2 * 206 * spread.perPx * 1000) / 1000, 25.4, 'a spread prints two pages wide');
+  assert.equal(data.units.find((u) => u.id === 'front').printFile, true);
   assert.doesNotMatch(html, /Approve pages and build the PDF/);
 
   await queueFix(redis, key, 's04', 'fix the spelling', 'tester', { kick: noop });
@@ -252,4 +256,18 @@ test('the cover wrap can be painted again, replaced or switched back while the P
   const wrap = data.units.find((u) => u.id === 'wrap');
   assert.ok(!wrap.locked);
   assert.deepEqual(wrap.versions.map((v) => [v.source, v.current]), [['Drawn', true], ['Your image', false]]);
+});
+
+test('choosing another version drops the old print resolution until the next build', async () => {
+  const redis = memoryRedis();
+  const key = await storedBook(redis);
+  const book = await redis.get(key);
+  await redis.set(key, { ...book, dpi: { s04: 287, s06: 310 }, versions: { s04: [{ key: 'books/x/01/s04.jpg', source: 'drawn', ok: true }, { key: 'books/x/01/s04-b.jpg', source: 'upload', ok: true, by: 'review page', at: 5, width: 5000 }] } });
+  await pickVersion(redis, key, 's04', 'books/x/01/s04-b.jpg');
+  const after = await redis.get(key);
+  assert.deepEqual(after.dpi, { s06: 310 });
+  const data = JSON.parse(/id="book-data">([^<]*)<\/script>/.exec(renderReview(after, 'tok'))[1]);
+  const u = data.units.find((x) => x.id === 's04');
+  assert.equal(u.pdfDpi, 0);
+  assert.deepEqual(u.versions.map((v) => [v.source, v.by, v.at, v.current]), [['Drawn', '', 0, false], ['Your image', 'review page', 5, true]]);
 });
