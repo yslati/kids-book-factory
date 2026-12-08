@@ -6,10 +6,10 @@ import sharp from 'sharp';
 
 process.env.BOOK_DPI = '150';
 process.env.R2_PUBLIC_BASE_URL = 'https://r2.example';
-const { units, coverLayout, bindingOf, trimOf, PAGE_MM, px } = await import('../lib/book/spec.js');
+const { units, coverLayout, bindingOf, trimOf, BLEED_MM, PAGE_MM, px } = await import('../lib/book/spec.js');
 const { readPlan, planContent, planPrompt } = await import('../lib/book/plan.js');
 const { artPrompt, cutToUnit } = await import('../lib/book/art.js');
-const { MIN_DPI, artDpi, bookPdf, effectiveDpi } = await import('../lib/book/pdf.js');
+const { MIN_DPI, artDpi, bookPdf, checkPdf, effectiveDpi, innerPages } = await import('../lib/book/pdf.js');
 const { orderBody, productUid } = await import('../lib/book/gelato.js');
 const { Status, approveBook, dpiLine, automationOn, bookKey, nextStep, pdfName, progressMessage, runStep, showProgress, startBooks, resumeStalled, reviewMessage, switchFromSettings } = await import('../lib/book/job.js');
 
@@ -120,6 +120,33 @@ test('the PDF is the cover spread, a blank, 32 pages and a blank', async () => {
   assert.ok(px(PAGE_MM) > 1000);
   const soft = await bookPdf({ front: await solid(300, 300), art, layout: coverLayout(HARDCOVER), trim: 140 });
   assert.match(soft.pdf.toString('latin1'), /\/MediaBox \[0 0 413\.85/);
+});
+
+test('the PDF is PDF/X-4 in plain points with trim and bleed boxes', async () => {
+  const art = {};
+  for (const u of units()) art[u.id] = await solid(u.kind === 'spread' ? 400 : 200, 200);
+  const { pdf } = await bookPdf({ front: await solid(300, 300), art, layout: coverLayout(HARDCOVER), title: 'A & B' });
+  const text = pdf.toString('latin1');
+  assert.ok(text.startsWith('%PDF-1.6'));
+  assert.ok(!text.includes('/UserUnit'));
+  assert.match(text, /\/S \/GTS_PDFX/);
+  assert.match(text, /<pdfxid:GTS_PDFXVersion>PDF\/X-4</);
+  assert.match(text, /A &amp; B/);
+  assert.match(text, /\n\/False\n/);
+  assert.doesNotMatch(text, /\/ColorSpace \/DeviceRGB/);
+  const b = (BLEED_MM / 25.4) * 72;
+  assert.ok(text.includes('/TrimBox [' + +b.toFixed(6)));
+  const bad = Buffer.from(text.replace('/TrimBox', '/UserUnit 1\n/TrimBox'), 'latin1');
+  assert.throws(() => checkPdf(bad, []), /pdf-invalid: UserUnit/);
+});
+
+test('square JPEG pages go into the PDF untouched and spreads are only cropped', async () => {
+  const art = {};
+  for (const u of units()) art[u.id] = await solid(u.kind === 'spread' ? 410 : 200, 200);
+  const pages = await innerPages(art);
+  assert.equal(pages[0], art[units()[0].id]);
+  const m = await sharp(pages[1]).metadata();
+  assert.deepEqual([m.width, m.height], [200, 200]);
 });
 
 test('the Gelato order has one PDF per book and the shipping address', () => {

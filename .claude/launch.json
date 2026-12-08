@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "theme-upload-first",
+      "runtimeExecutable": "shopify",
+      "runtimeArgs": ["theme", "dev", "--store", "eytisc-0a.myshopify.com", "--port", "9393", "--path", "/Users/macbookpro/Desktop/kids-book/kids-book-theme/.claude/worktrees/product-upload-first"],
+      "port": 9393
+    }
+  ]
+}
