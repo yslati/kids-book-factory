@@ -222,7 +222,8 @@ test('an order makes each book step by step, then waits for approval and sends b
   // One wrap per book, painted around both covers, which reach the board edge.
   assert.equal(wraps.length, 2);
   assert.deepEqual(wraps[0], { width: 468, height: 325, backFace: { left: 17, top: 17, width: 206, height: 291 }, frontFace: { left: 245, top: 17, width: 206, height: 291 } });
-  assert.ok(one.wrapKey.endsWith('hires/wrap.jpg'));
+  assert.match(one.wrapKey, /hires\/wrap-[0-9a-f]{12}\.jpg$/);
+  assert.deepEqual(one.versions.wrap.map((v) => [v.key, v.source]), [[one.wrapKey, 'drawn']]);
   assert.ok(one.cost > 1.8 + 0.05, 'painting is costed');
   // 18 artworks, the cover and the wrap upscaled once each, and costed.
   assert.equal(upscaled.length, 2 * 20);
@@ -438,6 +439,9 @@ test('paintWrap asks for the whole wrap at once and returns it at the model size
   assert.equal(calls[0].opts.size, '2048x1104');
   assert.ok(calls[0].opts.mask);
   assert.match(calls[0].prompt, /No solid band, stripe, vertical line, seam/);
+  assert.doesNotMatch(calls[0].prompt, /reviewer/);
+  await paintWrap(await solid(200, 200), await solid(200, 200), size, { edit, note: 'darker spine' });
+  assert.match(calls[1].prompt, /reviewer asked for this change to the painted areas: darker spine$/);
   const meta = await sharp(out.image).metadata();
   assert.deepEqual([meta.width, meta.height], [2048, 1104]);
   assert.equal(out.cost, 0.11);
