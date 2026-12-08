@@ -181,3 +181,26 @@ test('the page answers only signed links and refuses bad actions', async () => {
   await handler({ method: 'POST', query: { order: '555', item: '01', t: reviewToken('555', '01'), unit: 'p01' }, headers: { 'content-type': 'application/octet-stream' }, body: Buffer.alloc(4500001) }, tooBig, { redis });
   assert.equal(tooBig.code, 413);
 });
+
+test('while the PDF waits for approval the covers show and a page change reopens the check', async () => {
+  const redis = memoryRedis();
+  const key = await storedBook(redis);
+  await redis.set(key, { ...(await redis.get(key)), status: Status.review, frontKey: 'books/x/01/hires/front.jpg', pdfKey: 'books/x/01/a.pdf', pdfPages: 35 });
+
+  const html = renderReview(await redis.get(key), 'tok');
+  const data = JSON.parse(/<script type="application\/json" id="book-data">([^<]*)<\/script>/.exec(html)[1]);
+  assert.ok(data.editable);
+  assert.deepEqual([data.units[0].id, data.units.at(-1).id, data.units.length], ['front', 'wrap', 20]);
+  assert.ok(data.units[0].cover && !data.units[0].versions.length);
+  assert.match(html, /data-open="front"/);
+  assert.match(html, /Approve and send to Gelato/);
+  assert.doesNotMatch(html, /Approve pages and build the PDF/);
+
+  await queueFix(redis, key, 's04', 'fix the spelling', 'tester', { kick: noop });
+  const book = await redis.get(key);
+  assert.equal(book.status, Status.images);
+  assert.equal(book.fixes[0].unit, 's04');
+
+  await redis.set(key, { ...book, status: Status.building, fixes: [] });
+  await assert.rejects(pickVersion(redis, key, 's04', 'books/x/01/s04.jpg'), /checked or approved/);
+});
