@@ -2,7 +2,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { customerSheet, orderSheet, postOrderSheet, productDetails, sheetMessages } from '../lib/order-feed.js';
+import { customerSheet, orderSheet, postOrderSheet, productDetails, sheetMessages, withPhotos } from '../lib/order-feed.js';
 
 const ORDER = {
   id: 6812345678901,
@@ -106,4 +106,19 @@ test('product details: by id, empty when Shopify fails', async () => {
   });
   assert.deepEqual(ok, { 1: { type: 'T', description: 'D', url: 'U', interior: 'I' } });
   assert.deepEqual(await productDetails([1], async () => { throw new Error('down'); }), {});
+});
+
+test('a line without a photo link gets it from its cover record', async () => {
+  const order = { line_items: [
+    { properties: [{ name: '_photo_key', value: '' }, { name: '_generation_id', value: 'g1' }] },
+    { properties: [{ name: '_photo_url', value: 'https://x/photos/a.jpg' }, { name: '_generation_id', value: 'g2' }] },
+    { properties: [{ name: '_generation_id', value: 'g3' }] }
+  ] };
+  const asked = [];
+  const out = await withPhotos(order, { photo: async (id) => { asked.push(id); return id === 'g1' ? 'https://b/photos/dean.jpg' : ''; } });
+  assert.deepEqual(asked, ['g1', 'g3']);
+  assert.equal(orderSheet(out).items[0].assets.child_photo, 'https://b/photos/dean.jpg');
+  assert.equal(orderSheet(out).items[1].assets.child_photo, 'https://x/photos/a.jpg');
+  assert.equal(orderSheet(out).items[2].assets.child_photo, '');
+  assert.ok(!out.line_items[0].properties.some((p) => p.name === '_photo_key'));
 });
