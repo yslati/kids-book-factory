@@ -298,6 +298,34 @@ test('choosing another version drops the old print resolution until the next bui
   assert.deepEqual(u.versions.map((v) => [v.source, v.by, v.at, v.current]), [['Drawn', '', 0, false], ['Your image', 'review page', 5, true]]);
 });
 
+test('before the build a page is upscaled at once into a version the build keeps', async () => {
+  const redis = memoryRedis();
+  const key = await storedBook(redis);
+  const opts = { load: async () => solid(1500, 750), dims: async () => ({}), kick: noop, progress: noop, configured: true };
+
+  await assert.rejects(queueUpscale(redis, key, 's04', 'tester', { ...opts, kick: async () => { throw new Error('down'); } }), /could not start/);
+  assert.deepEqual((await redis.get(key)).fixes, []);
+
+  assert.deepEqual(await queueUpscale(redis, key, 's04', 'tester', opts), { factor: 3.4, built: false });
+  let book = await redis.get(key);
+  assert.equal(book.status, Status.images);
+  assert.equal(book.fixes[0].upscale, 3.4);
+  await assert.rejects(queueUpscale(redis, key, 's04', 'tester', opts), /already being/);
+  let page = JSON.parse(/id="book-data">([^<]*)<\/script>/.exec(renderReview(book, 'tok'))[1]).units.find((x) => x.id === 's04');
+  assert.equal(page.upscaling, 3.4);
+
+  const calls = [];
+  await runStep(redis, key, { upscale: async (url, o) => { calls.push([url, o]); return { jpeg: await solid(10, 10), cost: 0.02 }; }, put: noop, progress: noop, kick: noop });
+  assert.deepEqual(calls, [['https://r2.example/books/x/01/s04.jpg', { factor: 3.4 }]]);
+  book = await redis.get(key);
+  const v = book.versions.s04.at(-1);
+  assert.equal(v.source, 'upscale');
+  assert.equal(book.art.s04, v.key);
+  assert.equal(book.hires.s04, v.key, 'the build uses it as it is');
+  assert.equal(book.fixes.length, 0);
+  assert.ok(book.cost >= 0.02);
+});
+
 test('an image under 300 dpi can be upscaled on request, and the build uses that factor', async () => {
   assert.equal(upscaleFactor(2048, 5528), 2.8);
   assert.equal(upscaleFactor(4000, 4866), 1.3);
