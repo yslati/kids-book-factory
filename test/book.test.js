@@ -11,7 +11,7 @@ const { readPlan, planContent, planPrompt } = await import('../lib/book/plan.js'
 const { artPrompt, cutToUnit } = await import('../lib/book/art.js');
 const { MIN_DPI, artDpi, bookPdf, checkPdf, effectiveDpi, innerPages } = await import('../lib/book/pdf.js');
 const { orderBody, productUid } = await import('../lib/book/gelato.js');
-const { Status, approveBook, dpiLine, automationOn, bookKey, nextStep, pdfName, progressMessage, runStep, showProgress, startBooks, resumeStalled, reviewMessage, switchFromSettings } = await import('../lib/book/job.js');
+const { Status, approveBook, approvePages, dpiLine, automationOn, bookKey, nextStep, pdfName, progressMessage, runStep, showProgress, startBooks, resumeStalled, reviewMessage, switchFromSettings } = await import('../lib/book/job.js');
 
 function memoryRedis() {
   const kv = new Map();
@@ -194,10 +194,22 @@ test('an order makes each book step by step, then waits for approval and sends b
     load: async (url) => stored.get(url) || solid(300, 300),
     kick: async (k) => queue.push(k),
     card: async (_r, book, o) => cards.push([book.itemId, book.status, o]),
+    imagesCard: async (_r, book) => cards.push([book.itemId, book.status, 'images']),
     now: () => 1000
   };
   let steps = 0;
   while (queue.length && steps < 200) {
+    await runStep(redis, queue.shift(), deps);
+    steps++;
+  }
+  // Drawn books stop for the team to check the pages.
+  const drawn = await redis.get(bookKey('555', '01'));
+  assert.equal(drawn.status, Status.images);
+  assert.equal(cards.filter((c) => c[2] === 'images').length, 2);
+  assert.equal(drawn.versions.p01.length, 1);
+  assert.equal(drawn.versions.p01[0].source, 'drawn');
+  for (const item of ['01', '02']) await approvePages(redis, bookKey('555', item), 'tester', { kick: async (k) => queue.push(k), progress: async () => {} });
+  while (queue.length && steps < 400) {
     await runStep(redis, queue.shift(), deps);
     steps++;
   }
@@ -234,7 +246,7 @@ test('an order makes each book step by step, then waits for approval and sends b
   assert.match(await approveBook(redis, '555', '01', 'admin', { create }), /Already sent/);
 
   const done = await redis.get(bookKey('555', '01'));
-  assert.deepEqual(done.history.map((h) => h.status), ['planning', 'drawing', 'building', 'review', 'approved', 'submitted']);
+  assert.deepEqual(done.history.map((h) => h.status), ['planning', 'drawing', 'images', 'building', 'review', 'approved', 'submitted']);
   assert.match(progressMessage(done).content, /Now:\*\* 📦 Sent to Gelato as a draft `g-1`/);
 });
 

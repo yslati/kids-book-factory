@@ -79,6 +79,10 @@
       "destination": "/api/share?id=:id"
     },
     {
+      "source": "/review/:order(\\d{1,20})/:item(\\d{2,3})",
+      "destination": "/api/cron/review?order=:order&item=:item"
+    },
+    {
       "source": "/discord",
       "destination": "/api/discord"
     },
