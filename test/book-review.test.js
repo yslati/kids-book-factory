@@ -12,7 +12,7 @@ const { readPlan } = await import('../lib/book/plan.js');
 const { fixPrompt } = await import('../lib/book/art.js');
 const { reviewToken, verifyReviewToken, reviewUrl } = await import('../lib/book/review-link.js');
 const {
-  Status, UNITS, approvePages, bookKey, imagesMessage, pickVersion, pickWrap, printWidth, queueFix, queueWrapFix, reopenPages, replaceUnit, replaceWrap, runStep
+  Status, UNITS, approvePages, bookKey, imagesMessage, pickVersion, pickWrap, printWidth, queueFix, queueUpscale, queueWrapFix, reopenPages, replaceUnit, replaceWrap, runStep, upscaleFactor
 } = await import('../lib/book/job.js');
 const { renderReview, handler } = await import('../lib/book/review.js');
 
@@ -54,6 +54,18 @@ async function storedBook(redis) {
   });
   return key;
 }
+
+// Gelato's documented hardcover response (as in book.test.js).
+const HARDCOVER = {
+  pagesCount: 38, measureUnit: 'mm',
+  wraparoundInsideSize: { width: 468, height: 325, left: 0, top: 0, thickness: 17 },
+  wraparoundEdgeSize: { width: 434, height: 291, left: 17, top: 17, thickness: 3 },
+  contentBackSize: { width: 203, height: 285, left: 20, top: 20 },
+  jointBackSize: { width: 8, height: 285, left: 223, top: 20 },
+  spineSize: { width: 6, height: 285, left: 231, top: 20 },
+  jointFrontSize: { width: 8, height: 285, left: 237, top: 20 },
+  contentFrontSize: { width: 203, height: 285, left: 245, top: 20 }
+};
 
 function fakeRes() {
   return { headers: {}, code: 0, body: null, setHeader(k, v) { this.headers[k] = v; }, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; }, send(b) { this.body = b; return this; } };
@@ -270,4 +282,48 @@ test('choosing another version drops the old print resolution until the next bui
   const u = data.units.find((x) => x.id === 's04');
   assert.equal(u.pdfDpi, 0);
   assert.deepEqual(u.versions.map((v) => [v.source, v.by, v.at, v.current]), [['Drawn', '', 0, false], ['Your image', 'review page', 5, true]]);
+});
+
+test('an image under 300 dpi can be upscaled on request, and the build uses that factor', async () => {
+  assert.equal(upscaleFactor(2048, 5528), 2.8);
+  assert.equal(upscaleFactor(4000, 4866), 1.3);
+  assert.equal(upscaleFactor(500, 4866), 4);
+
+  const redis = memoryRedis();
+  const key = await storedBook(redis);
+  const all = Object.fromEntries(UNITS.map((u) => [u.id, 'books/x/01/hires/' + u.id + '.jpg']));
+  await redis.set(key, { ...(await redis.get(key)), status: Status.review, hires: all, dpi: { s04: 287 }, frontReady: true, frontKey: 'books/x/01/hires/front.jpg', wrapKey: 'books/x/01/hires/wrap.jpg' });
+  const opts = (width) => ({ load: async () => solid(width, Math.round(width / 2)), dims: async () => ({}), kick: noop, progress: noop, configured: true });
+
+  await assert.rejects(queueUpscale(redis, key, 's04', 'tester', { ...opts(1500), configured: false }), /not set up/);
+  await assert.rejects(queueUpscale(redis, key, 's04', 'tester', opts(5000)), /already wide enough/);
+
+  // A failed start leaves the built book as it was.
+  await assert.rejects(queueUpscale(redis, key, 's04', 'tester', { ...opts(1500), kick: async () => { throw new Error('down'); } }), /could not start/);
+  let book = await redis.get(key);
+  assert.equal(book.status, Status.review);
+  assert.equal(book.hires.s04, 'books/x/01/hires/s04.jpg');
+  assert.equal(book.dpi.s04, 287);
+
+  const out = await queueUpscale(redis, key, 's04', 'tester', opts(1500));
+  book = await redis.get(key);
+  assert.deepEqual(out, { factor: 3.4, built: true });
+  assert.equal(book.status, Status.building);
+  assert.equal(book.upscale.s04, 3.4);
+  assert.ok(!book.hires.s04 && !book.dpi.s04);
+
+  const calls = [];
+  await runStep(redis, key, { upscale: async (url, o) => { calls.push([url, o]); return { jpeg: await solid(10, 10), cost: 0.02 }; }, put: noop, progress: noop, kick: noop, card: noop, imagesCard: noop });
+  assert.deepEqual(calls, [['https://r2.example/books/x/01/s04.jpg', { factor: 3.4 }]]);
+  assert.equal((await redis.get(key)).hires.s04, 'books/x/01/hires/s04.jpg');
+
+  // The wrap is upscaled again from its painted copy.
+  await redis.set(key, { ...(await redis.get(key)), status: Status.review });
+  const loaded = [];
+  await queueUpscale(redis, key, 'wrap', 'tester', { ...opts(2048), load: async (u) => { loaded.push(u); return solid(2048, 1024); }, dims: async () => HARDCOVER });
+  book = await redis.get(key);
+  assert.deepEqual(loaded, ['https://r2.example/books/x/01/wrap.jpg']);
+  assert.equal(book.wrapUpscale.base, 'books/x/01/wrap.jpg');
+  assert.ok(book.wrapUpscale.factor > 2.5);
+  assert.equal(book.status, Status.building);
 });
