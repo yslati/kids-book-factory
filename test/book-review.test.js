@@ -12,7 +12,7 @@ const { readPlan } = await import('../lib/book/plan.js');
 const { fixPrompt } = await import('../lib/book/art.js');
 const { reviewToken, verifyReviewToken, reviewUrl } = await import('../lib/book/review-link.js');
 const {
-  Status, UNITS, approvePages, bookKey, imagesMessage, pickVersion, printWidth, queueFix, reopenPages, replaceUnit, runStep
+  Status, UNITS, approvePages, bookKey, imagesMessage, pickVersion, pickWrap, printWidth, queueFix, queueWrapFix, reopenPages, replaceUnit, replaceWrap, runStep
 } = await import('../lib/book/job.js');
 const { renderReview, handler } = await import('../lib/book/review.js');
 
@@ -203,4 +203,53 @@ test('while the PDF waits for approval the covers show and a page change reopens
 
   await redis.set(key, { ...book, status: Status.building, fixes: [] });
   await assert.rejects(pickVersion(redis, key, 's04', 'books/x/01/s04.jpg'), /checked or approved/);
+});
+
+test('the cover wrap can be painted again, replaced or switched back while the PDF waits for approval', async () => {
+  const redis = memoryRedis();
+  const key = await storedBook(redis);
+  await redis.set(key, { ...(await redis.get(key)), status: Status.images });
+  await assert.rejects(queueWrapFix(redis, key, 'darker spine', 'tester', { kick: noop, progress: noop }), /once the PDF is built/);
+
+  await redis.set(key, { ...(await redis.get(key)), status: Status.review });
+  await assert.rejects(queueWrapFix(redis, key, ' ', 'tester', { kick: noop, progress: noop }), /Write what to change/);
+  await queueWrapFix(redis, key, 'darker spine', 'tester', { kick: noop, progress: noop });
+  let book = await redis.get(key);
+  assert.equal(book.status, Status.building);
+  assert.equal(book.wrapNote, 'darker spine');
+  assert.ok(!book.wrapKey, 'painted again at the next build');
+  assert.deepEqual(book.versions.wrap.map((v) => v.key), ['books/x/01/wrap.jpg'], 'the old wrap is kept');
+  let data = JSON.parse(/id="book-data">([^<]*)<\/script>/.exec(renderReview(book, 'tok'))[1]);
+  const shown = data.units.find((u) => u.id === 'wrap');
+  assert.equal(shown.fixing, 'darker spine');
+  assert.ok(shown.locked);
+
+  // A failed start puts the wrap and the approval step back.
+  await redis.set(key, { ...book, status: Status.review, wrapKey: 'books/x/01/wrap.jpg', wrapNote: undefined });
+  await assert.rejects(queueWrapFix(redis, key, 'x', 'tester', { kick: async () => { throw new Error('down'); }, progress: noop }), /could not start/);
+  book = await redis.get(key);
+  assert.equal(book.status, Status.review);
+  assert.equal(book.wrapKey, 'books/x/01/wrap.jpg');
+
+  const puts = new Map();
+  const load = async () => solid(400, 200);
+  await replaceWrap(redis, key, await solid(1000, 1000), 'tester', { load, put: async (k, b) => puts.set(k, b), kick: noop, progress: noop });
+  book = await redis.get(key);
+  const meta = await sharp(puts.get(book.wrapKey)).metadata();
+  assert.deepEqual([meta.width, meta.height], [400, 200], 'cut to the wrap size');
+  assert.equal(book.status, Status.building);
+  assert.deepEqual(book.versions.wrap.map((v) => v.source), ['drawn', 'upload']);
+
+  await redis.set(key, { ...book, status: Status.review });
+  await pickWrap(redis, key, 'books/x/01/wrap.jpg', { kick: noop, progress: noop });
+  book = await redis.get(key);
+  assert.equal(book.wrapKey, 'books/x/01/wrap.jpg');
+  assert.equal(book.status, Status.building);
+  await redis.set(key, { ...book, status: Status.review });
+  await assert.rejects(pickWrap(redis, key, 'books/other.jpg', { kick: noop, progress: noop }), /gone/);
+
+  data = JSON.parse(/id="book-data">([^<]*)<\/script>/.exec(renderReview(await redis.get(key), 'tok'))[1]);
+  const wrap = data.units.find((u) => u.id === 'wrap');
+  assert.ok(!wrap.locked);
+  assert.deepEqual(wrap.versions.map((v) => [v.source, v.current]), [['Drawn', true], ['Your image', false]]);
 });
