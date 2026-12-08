@@ -12,7 +12,7 @@ const { readPlan } = await import('../lib/book/plan.js');
 const { fixPrompt } = await import('../lib/book/art.js');
 const { reviewToken, verifyReviewToken, reviewUrl } = await import('../lib/book/review-link.js');
 const {
-  Status, UNITS, approvePages, bookKey, imagesMessage, pickVersion, pickWrap, printWidth, queueFix, queueUpscale, queueWrapFix, reopenPages, replaceUnit, replaceWrap, runStep, upscaleFactor
+  Status, UNITS, approvePages, bookKey, deleteUpload, imagesMessage, pickVersion, pickWrap, printWidth, queueFix, queueUpscale, queueWrapFix, reopenPages, replaceUnit, replaceWrap, runStep, upscaleFactor
 } = await import('../lib/book/job.js');
 const { renderReview, handler } = await import('../lib/book/review.js');
 
@@ -148,6 +148,20 @@ test('a replacement is cut to the page and an earlier version can come back', as
   assert.equal(book.art.back, 'books/x/01/back.jpg');
   assert.ok(!book.hires.back);
   await assert.rejects(pickVersion(redis, key, 'back', 'books/other.jpg'), /gone/);
+
+  // Uploads not in use can be deleted; drawn ones and the one in use cannot.
+  const removed = [];
+  const del = async (k) => removed.push(k);
+  await assert.rejects(deleteUpload(redis, key, 'back', book.versions.back[0].key, { del }), /Only your own uploads/);
+  await pickVersion(redis, key, 'back', up.key);
+  await assert.rejects(deleteUpload(redis, key, 'back', up.key, { del }), /in use/);
+  await pickVersion(redis, key, 'back', book.versions.back[0].key);
+  await deleteUpload(redis, key, 'back', up.key, { del });
+  assert.deepEqual(removed, [up.key]);
+  assert.deepEqual((await redis.get(key)).versions.back.map((v) => v.source), ['drawn']);
+  await replaceUnit(redis, key, 'back', big, 'tester', { check: async () => ({ ok: false, problems: 'words found' }), put: async (k, b) => puts.set(k, b) });
+  await pickVersion(redis, key, 'back', book.versions.back[0].key);
+  book = await redis.get(key);
 
   const html = renderReview(book, 'tok');
   assert.match(html, /Approve pages and build the PDF/);
