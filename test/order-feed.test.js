@@ -2,7 +2,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { customerSheet, orderSheet, postOrderSheet, productDetails, sheetMessages, withPhotos } from '../lib/order-feed.js';
+import { customerSheet, orderSheet, postOrderSheet, previewPhoto, productDetails, sheetMessages, withPhotos } from '../lib/order-feed.js';
 
 const ORDER = {
   id: 6812345678901,
@@ -121,4 +121,12 @@ test('a line without a photo link gets it from its cover record', async () => {
   assert.equal(orderSheet(out).items[1].assets.child_photo, 'https://x/photos/a.jpg');
   assert.equal(orderSheet(out).items[2].assets.child_photo, '');
   assert.ok(!out.line_items[0].properties.some((p) => p.name === '_photo_key'));
+});
+
+test('previewPhoto is empty when the cover has no record or photo', async () => {
+  assert.equal(await previewPhoto('g1', async () => null), '');
+  assert.equal(await previewPhoto('g1', async () => ({})), '');
+  assert.equal(await previewPhoto('g1', async () => { throw new Error('down'); }), '');
+  assert.equal(await previewPhoto('g1', async () => ({ photoKey: 'covers/x.jpg' })), '');
+  assert.match(await previewPhoto('g1', async () => ({ photoKey: 'photos/x.jpg' })), /photos\/x\.jpg$/);
 });
