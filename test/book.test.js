@@ -475,3 +475,23 @@ test('starting by hand: the offer button, and a note when nothing new starts', a
   assert.deepEqual(await startOrder(redis, payload, 'shark', { start: async () => [], post }), []);
   assert.match(notes[0], /shark asked to make the book, but nothing new started/);
 });
+
+test('the back cover carries the logo at the bottom centre of its content area', async () => {
+  const { coverSpread } = await import('../lib/book/pdf.js');
+  const layout = coverLayout(HARDCOVER);
+  const front = await solid(300, 300, '#000000');
+  const back = await solid(300, 300, '#000000');
+  const spread = await coverSpread(front, back, layout);
+  const { data, info } = await sharp(spread).raw().toBuffer({ resolveWithObject: true });
+  const lit = (x0, y0, x1, y1) => {
+    let n = 0;
+    for (let y = px(y0); y < px(y1); y++) for (let x = px(x0); x < px(x1); x++) if (data[(y * info.width + x) * info.channels] > 128) n++;
+    return n;
+  };
+  const b = layout.back;
+  const cx = b.left + b.width / 2;
+  const bottom = b.top + b.height;
+  assert.ok(lit(cx - 10, bottom - 30, cx + 10, bottom) > 0, 'logo near the bottom centre of the back');
+  assert.equal(lit(b.left, b.top, b.left + b.width, b.top + b.height / 2), 0, 'nothing in the upper back');
+  assert.equal(lit(layout.front.left, layout.front.top, layout.front.left + layout.front.width, layout.front.top + layout.front.height), 0, 'front untouched');
+});
