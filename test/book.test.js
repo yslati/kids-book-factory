@@ -568,7 +568,7 @@ test('express buyers get Gelato\'s cheapest express method; standard ones Gelato
 test('the Shopify order is marked In progress, then fulfilled with the tracking', async () => {
   const sent = [];
   const fos = { order: { fulfillmentOrders: { nodes: [
-    { id: 'fo1', status: 'OPEN', lineItems: { nodes: [{ id: 'foli-71', remainingQuantity: 2, lineItem: { legacyResourceId: '71' } }, { id: 'foli-72', remainingQuantity: 1, lineItem: { legacyResourceId: '72' } }] } },
+    { id: 'fo1', status: 'OPEN', lineItems: { nodes: [{ id: 'foli-71', remainingQuantity: 2, lineItem: { id: 'gid://shopify/LineItem/71' } }, { id: 'foli-72', remainingQuantity: 1, lineItem: { id: 'gid://shopify/LineItem/72' } }] } },
     { id: 'fo2', status: 'CLOSED', lineItems: { nodes: [] } }
   ] } } };
   const query = async (q, v) => {
