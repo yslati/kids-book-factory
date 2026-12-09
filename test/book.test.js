@@ -11,7 +11,7 @@ const { readPlan, planContent, planPrompt } = await import('../lib/book/plan.js'
 const { artPrompt, cutToUnit } = await import('../lib/book/art.js');
 const { MIN_DPI, artDpi, bookPdf, checkPdf, effectiveDpi, innerPages } = await import('../lib/book/pdf.js');
 const { orderBody, productUid } = await import('../lib/book/gelato.js');
-const { Status, approveBook, approvePages, dpiLine, automationOn, bookKey, nextStep, pdfName, progressMessage, runStep, showProgress, startBooks, resumeStalled, reviewMessage, switchFromSettings } = await import('../lib/book/job.js');
+const { Status, failureText, approveBook, approvePages, dpiLine, automationOn, bookKey, nextStep, pdfName, progressMessage, runStep, showProgress, startBooks, resumeStalled, reviewMessage, switchFromSettings } = await import('../lib/book/job.js');
 
 function memoryRedis() {
   const kv = new Map();
@@ -494,4 +494,23 @@ test('the back cover carries the logo at the bottom centre of its content area',
   assert.ok(lit(cx - 10, bottom - 30, cx + 10, bottom) > 0, 'logo near the bottom centre of the back');
   assert.equal(lit(b.left, b.top, b.left + b.width, b.top + b.height / 2), 0, 'nothing in the upper back');
   assert.equal(lit(layout.front.left, layout.front.top, layout.front.left + layout.front.width, layout.front.top + layout.front.height), 0, 'front untouched');
+});
+
+test('failureText names the provider to top up when a credit runs out', async () => {
+  const fal = Object.assign(new Error('Forbidden'), { name: 'ApiError', status: 403 });
+  assert.match(failureText(fal), /^fal\.ai out of credit/);
+  const openai = Object.assign(new Error('openai-429'), { code: 'insufficient_quota' });
+  assert.match(failureText(openai), /^OpenAI out of credit/);
+  const plan = Object.assign(new Error('plan-openai-400'), { code: 'billing_hard_limit_reached' });
+  assert.match(failureText(plan), /^OpenAI out of credit/);
+  assert.equal(failureText(Object.assign(new Error('openai-429'), { code: 'rate_limit_exceeded' })), 'openai-429');
+  assert.equal(failureText(new Error('book-fetch-404')), 'book-fetch-404');
+});
+
+test('a refused OpenAI check carries OpenAI\'s error code', async () => {
+  const { refusal } = await import('../lib/openai.js');
+  const res = new Response(JSON.stringify({ error: { code: 'insufficient_quota', message: 'quota' } }), { status: 429 });
+  const err = await refusal(res, 'check-openai');
+  assert.equal(err.message, 'check-openai-429');
+  assert.equal(err.code, 'insufficient_quota');
 });
