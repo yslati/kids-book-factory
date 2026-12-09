@@ -34,7 +34,7 @@ function memoryRedis() {
   };
 }
 
-const GELATO_SHIPPED = { shipment: { shipmentMethodUid: 'ups_2_day', shipmentMethodName: 'UPS 2 Day', packages: [{ trackingCode: '1Z1', trackingUrl: 'https://ups.example/1Z1' }] } };
+const GELATO_SHIPPED = { fulfillmentStatus: 'shipped', shippedAt: '2026-12-07T01:47:47Z', shipment: { shipmentMethodUid: 'ups_2_day', shipmentMethodName: 'UPS 2 Day', packages: [{ trackingCode: '1Z1', trackingUrl: 'https://ups.example/1Z1' }] } };
 
 const solid = (w, h, c = '#88aacc') => sharp({ create: { width: w, height: h, channels: 3, background: c } }).jpeg().toBuffer();
 
@@ -594,6 +594,7 @@ test('the Shopify order is marked In progress, then fulfilled with the tracking'
   fos.order.fulfillmentOrders.nodes[0].lineItems.nodes[0].remainingQuantity = 0;
   assert.equal(await addTracking('555', { 71: 2 }, tracking, { query }), '');
   // Unknown carriers keep Gelato's method name.
-  assert.equal(trackingOf({ shipment: { shipmentMethodUid: 'bifrost_x', shipmentMethodName: 'BiFrost', packages: [{ trackingCode: 'B1' }] } }).company, 'BiFrost');
-  assert.equal(trackingOf({ shipment: { packages: [{ trackingCode: '' }] } }), null);
+  assert.equal(trackingOf({ fulfillmentStatus: 'in_transit', shipment: { shipmentMethodUid: 'bifrost_x', shipmentMethodName: 'BiFrost', packages: [{ trackingCode: 'B1' }] } }).company, 'BiFrost');
+  assert.equal(trackingOf({ fulfillmentStatus: 'shipped', shipment: { packages: [{ trackingCode: '' }] } }), null);
+  assert.equal(trackingOf({ ...GELATO_SHIPPED, fulfillmentStatus: 'in_production', shippedAt: null }), null, 'a code while printing is not shipped');
 });
