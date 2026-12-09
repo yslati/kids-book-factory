@@ -125,6 +125,10 @@
     {
       "source": "/judgeme-webhook",
       "destination": "/api/webhook/judgeme"
+    },
+    {
+      "source": "/gelato-webhook",
+      "destination": "/api/webhook/gelato"
     }
   ],
   "headers": [

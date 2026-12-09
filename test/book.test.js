@@ -10,8 +10,9 @@ const { units, coverLayout, bindingOf, trimOf, BLEED_MM, PAGE_MM, px } = await i
 const { readPlan, planContent, planPrompt } = await import('../lib/book/plan.js');
 const { artPrompt, cutToUnit } = await import('../lib/book/art.js');
 const { MIN_DPI, artDpi, bookPdf, checkPdf, effectiveDpi, innerPages } = await import('../lib/book/pdf.js');
-const { orderBody, productUid } = await import('../lib/book/gelato.js');
-const { Status, failureText, approveBook, approvePages, dpiLine, automationOn, bookKey, nextStep, pdfName, progressMessage, runStep, showProgress, startBooks, resumeStalled, reviewMessage, switchFromSettings } = await import('../lib/book/job.js');
+const { createOrder, expressMethod, orderBody, productUid } = await import('../lib/book/gelato.js');
+const { addTracking, markInProgress, trackingOf } = await import('../lib/book/order-status.js');
+const { Status, failureText, approveBook, approvePages, syncTracking, syncUntracked, dpiLine, automationOn, bookKey, nextStep, pdfName, progressMessage, runStep, showProgress, startBooks, resumeStalled, reviewMessage, switchFromSettings } = await import('../lib/book/job.js');
 
 function memoryRedis() {
   const kv = new Map();
@@ -23,9 +24,17 @@ function memoryRedis() {
     async del(k) { kv.delete(k); },
     async zadd(k, { score, member }) { if (!z.has(k)) z.set(k, new Map()); z.get(k).set(member, score); },
     async zrem(k, m) { if (z.has(k)) z.get(k).delete(m); },
-    async zrange(k, min, max) { return [...(z.get(k) || new Map())].filter(([, s]) => s >= min && s <= max).map(([m]) => m); }
+    async zscore(k, m) { return z.has(k) && z.get(k).has(m) ? z.get(k).get(m) : null; },
+    async zremrangebyscore(k, min, max) { for (const [m, s] of z.get(k) || []) if (s >= min && s <= max) z.get(k).delete(m); },
+    async zrange(k, min, max, o = {}) {
+      const all = [...(z.get(k) || new Map())].sort((a, b) => a[1] - b[1]);
+      if (o.byScore) return all.filter(([, s]) => s >= min && s <= max).map(([m]) => m);
+      return all.slice(min, max === -1 ? undefined : max + 1).map(([m]) => m);
+    }
   };
 }
+
+const GELATO_SHIPPED = { fulfillmentStatus: 'shipped', shippedAt: '2026-12-07T01:47:47Z', shipment: { shipmentMethodUid: 'ups_2_day', shipmentMethodName: 'UPS 2 Day', packages: [{ trackingCode: '1Z1', trackingUrl: 'https://ups.example/1Z1' }] } };
 
 const solid = (w, h, c = '#88aacc') => sharp({ create: { width: w, height: h, channels: 3, background: c } }).jpeg().toBuffer();
 
@@ -169,15 +178,21 @@ test('an order makes each book step by step, then waits for approval and sends b
   const posts = [];
   const payload = {
     id: 555, name: '#btk-1047', email: 'p@x.y', shipping_address: { name: 'P Q', country_code: 'US' },
+    shipping_lines: [{ title: 'Express delivery', code: 'Express delivery' }],
     line_items: [
-      { product_id: 1, title: 'Moon Garden', variant_title: 'Hardcover', quantity: 2, properties: [{ name: "Child's name", value: 'Mia' }, { name: '_photo_url', value: 'https://r2.example/photos/a.jpg' }, { name: '_preview_url', value: 'https://r2.example/previews/a.jpg' }] },
-      { product_id: 2, title: 'Gift card', variant_title: '', quantity: 1, properties: [] }
+      { id: 71, product_id: 1, title: 'Moon Garden', variant_title: 'Hardcover', quantity: 2, properties: [{ name: "Child's name", value: 'Mia' }, { name: '_photo_url', value: 'https://r2.example/photos/a.jpg' }, { name: '_preview_url', value: 'https://r2.example/previews/a.jpg' }] },
+      { id: 72, product_id: 2, title: 'Gift card', variant_title: '', quantity: 1, properties: [] }
     ]
   };
-  const started = await startBooks(redis, payload, { details: async () => ({}), kick: async (k) => queue.push(k), post: async (_c, m) => posts.push(m.content) });
+  const marked = [];
+  const started = await startBooks(redis, payload, { details: async () => ({}), kick: async (k) => queue.push(k), post: async (_c, m) => posts.push(m.content), inProgress: async (id) => marked.push(id) });
   assert.deepEqual(started, [bookKey('555', '01'), bookKey('555', '02')]);
+  assert.deepEqual(marked, ['555'], 'the Shopify order is marked In progress');
+  assert.deepEqual((await redis.get('kbf:bookorder:555')).lines, { 71: 2 }, 'both copies of line 71, not the gift card');
+  assert.equal((await redis.get('kbf:bookorder:555')).express, true);
   assert.match(posts[0], /item 03/);
-  assert.deepEqual(await startBooks(redis, payload, { details: async () => ({}), kick: async () => {}, post: async () => {} }), []);
+  assert.deepEqual(await startBooks(redis, payload, { details: async () => ({}), kick: async () => {}, post: async () => {}, inProgress: async (id) => marked.push(id) }), []);
+  assert.equal(marked.length, 1, 'nothing new started, nothing marked again');
 
   const cards = [];
   const stored = new Map();
@@ -238,13 +253,25 @@ test('an order makes each book step by step, then waits for approval and sends b
   assert.equal(redis.z.get('kbf:books').size, 0);
 
   const sent = [];
-  const create = async (order, books) => { sent.push(books); return { id: 'g-1', orderType: 'draft' }; };
+  const create = async (order, books) => { sent.push(books); return { id: 'g-1', orderType: 'draft', shipmentMethodUid: 'ups_2_day' }; };
   assert.match(await approveBook(redis, '555', '01', 'admin', { create }), /Waiting for book 02/);
-  assert.match(await approveBook(redis, '555', '02', 'admin', { create }), /draft/);
+  assert.match(await approveBook(redis, '555', '02', 'admin', { create }), /dashboard\), express \(ups_2_day\)/);
   assert.equal(sent.length, 1);
   assert.equal(sent[0].length, 2);
   assert.equal((await redis.get(bookKey('555', '01'))).status, Status.submitted);
   assert.match(await approveBook(redis, '555', '01', 'admin', { create }), /Already sent/);
+
+  // Gelato's tracking reaches the Shopify order once, for the books' line only.
+  const fulfils = [];
+  const notes = [];
+  const track = { get: async () => GELATO_SHIPPED, fulfil: async (...a) => { fulfils.push(a); return 'gid://shopify/Fulfillment/1'; }, post: async (_c, m) => notes.push(m.content) };
+  assert.equal(await syncTracking(redis, 'g-1', { ...track, get: async () => ({ shipment: { packages: [] } }) }), 'waiting');
+  assert.equal(await syncTracking(redis, 'g-other', track), 'unknown');
+  assert.equal(await syncUntracked(redis, { ...track, now: 2000 }), 1);
+  assert.deepEqual(fulfils, [['555', { 71: 2 }, { company: 'UPS', numbers: ['1Z1'], urls: ['https://ups.example/1Z1'] }]]);
+  assert.match(notes[0], /Tracking added to the Shopify order .*UPS 1Z1/);
+  assert.equal(await syncTracking(redis, 'g-1', track), 'unknown', 'tracked once');
+  assert.equal(fulfils.length, 1);
 
   const done = await redis.get(bookKey('555', '01'));
   assert.deepEqual(done.history.map((h) => h.status), ['planning', 'drawing', 'images', 'building', 'review', 'approved', 'submitted']);
@@ -513,4 +540,61 @@ test('a refused OpenAI check carries OpenAI\'s error code', async () => {
   const err = await refusal(res, 'check-openai');
   assert.equal(err.message, 'check-openai-429');
   assert.equal(err.code, 'insufficient_quota');
+});
+
+test('express buyers get Gelato\'s cheapest express method; standard ones Gelato\'s default', async () => {
+  process.env.GELATO_API_KEY = process.env.GELATO_API_KEY || 'test';
+  const order = { number: 'BTK-1', email: 'p@x.y', express: true, shipping: { name: 'Ada Lovelace', countryCode: 'US' } };
+  const books = [{ itemId: '01', binding: 'hardcover', pdfUrl: 'https://x/a.pdf' }];
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push([url, JSON.parse(init.body || 'null')]);
+    const json = url.endsWith(':quote')
+      ? { quotes: [{ shipmentMethods: [{ shipmentMethodUid: 'usps_ground_advantage', type: 'normal', price: 6.99 }, { shipmentMethodUid: 'ups_2_day', type: 'express', price: 25.09 }, { shipmentMethodUid: 'usps_priority_mail_standard', type: 'express', price: 13.2 }] }] }
+      : { id: 'g-9', orderType: 'draft' };
+    return { ok: true, text: async () => JSON.stringify(json) };
+  };
+  assert.equal(await expressMethod(order, books, { fetchImpl }), 'usps_priority_mail_standard');
+  calls.length = 0;
+  const made = await createOrder(order, books, { fetchImpl });
+  assert.equal(made.shipmentMethodUid, 'usps_priority_mail_standard');
+  assert.equal(calls.at(-1)[1].shipmentMethodUid, 'usps_priority_mail_standard');
+  calls.length = 0;
+  await createOrder({ ...order, express: false }, books, { fetchImpl });
+  assert.equal(calls.length, 1, 'no quote for standard');
+  assert.equal('shipmentMethodUid' in calls[0][1], false);
+});
+
+test('the Shopify order is marked In progress, then fulfilled with the tracking', async () => {
+  const sent = [];
+  const fos = { order: { fulfillmentOrders: { nodes: [
+    { id: 'fo1', status: 'OPEN', lineItems: { nodes: [{ id: 'foli-71', remainingQuantity: 2, lineItem: { legacyResourceId: '71' } }, { id: 'foli-72', remainingQuantity: 1, lineItem: { legacyResourceId: '72' } }] } },
+    { id: 'fo2', status: 'CLOSED', lineItems: { nodes: [] } }
+  ] } } };
+  const query = async (q, v) => {
+    sent.push([q.match(/(query|mutation) (\w+)/)[2], v]);
+    if (/BookFulfillmentOrders/.test(q)) return fos;
+    if (/BookInProgress/.test(q)) return { fulfillmentOrderReportProgress: { userErrors: [] } };
+    return { fulfillmentCreate: { fulfillment: { id: 'f1' }, userErrors: [] } };
+  };
+  assert.equal(await markInProgress('555', { query }), 1);
+  assert.deepEqual(sent.map((s) => s[0]), ['BookFulfillmentOrders', 'BookInProgress']);
+  assert.equal(sent[1][1].id, 'fo1');
+
+  sent.length = 0;
+  fos.order.fulfillmentOrders.nodes[0].status = 'IN_PROGRESS';
+  const tracking = trackingOf(GELATO_SHIPPED);
+  assert.equal(await addTracking('555', { 71: 2 }, tracking, { query }), 'f1');
+  assert.deepEqual(sent[1][1].fulfillment, {
+    lineItemsByFulfillmentOrder: [{ fulfillmentOrderId: 'fo1', fulfillmentOrderLineItems: [{ id: 'foli-71', quantity: 2 }] }],
+    trackingInfo: { company: 'UPS', numbers: ['1Z1'], urls: ['https://ups.example/1Z1'] },
+    notifyCustomer: true
+  });
+  // Fulfilled by hand already: nothing to do.
+  fos.order.fulfillmentOrders.nodes[0].lineItems.nodes[0].remainingQuantity = 0;
+  assert.equal(await addTracking('555', { 71: 2 }, tracking, { query }), '');
+  // Unknown carriers keep Gelato's method name.
+  assert.equal(trackingOf({ fulfillmentStatus: 'in_transit', shipment: { shipmentMethodUid: 'bifrost_x', shipmentMethodName: 'BiFrost', packages: [{ trackingCode: 'B1' }] } }).company, 'BiFrost');
+  assert.equal(trackingOf({ fulfillmentStatus: 'shipped', shipment: { packages: [{ trackingCode: '' }] } }), null);
+  assert.equal(trackingOf({ ...GELATO_SHIPPED, fulfillmentStatus: 'in_production', shippedAt: null }), null, 'a code while printing is not shipped');
 });
