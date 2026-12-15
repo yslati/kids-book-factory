@@ -23,7 +23,7 @@ function memoryRedis() {
     async set(k, v, o = {}) { if (o.nx && kv.has(k)) return null; kv.set(k, structuredClone(v)); return 'OK'; },
     async del(k) { kv.delete(k); },
     async zadd(k, { score, member }) { if (!z.has(k)) z.set(k, new Map()); z.get(k).set(member, score); },
-    async zrem(k, m) { if (z.has(k)) z.get(k).delete(m); },
+    async zrem(k, m) { return z.has(k) && z.get(k).delete(m) ? 1 : 0; },
     async zscore(k, m) { return z.has(k) && z.get(k).has(m) ? z.get(k).get(m) : null; },
     async zremrangebyscore(k, min, max) { for (const [m, s] of z.get(k) || []) if (s >= min && s <= max) z.get(k).delete(m); },
     async zrange(k, min, max, o = {}) {
@@ -308,6 +308,20 @@ test('an order makes each book step by step, then waits for approval and sends b
   assert.match(notes[0], /Tracking added to the Shopify order .*UPS 1Z1/);
   assert.equal(await syncTracking(redis, 'g-1', track), 'unknown', 'tracked once');
   assert.equal(fulfils.length, 1);
+
+  // A failed fulfilment keeps the order for the next try.
+  await redis.zadd('kbf:gelato:untracked', { score: 5, member: 'g-1' });
+  await assert.rejects(syncTracking(redis, 'g-1', { ...track, fulfil: async () => { throw new Error('shopify-500'); } }), /shopify-500/);
+  assert.equal(await redis.zscore('kbf:gelato:untracked', 'g-1'), 5);
+
+  // Gelato's webhooks for a several-book order arrive together: one fulfils, the rest stay quiet.
+  notes.length = 0;
+  const slow = { ...track, get: async () => { await new Promise((r) => setTimeout(r, 5)); return GELATO_SHIPPED; } };
+  const results = await Promise.all(Array.from({ length: 8 }, () => syncTracking(redis, 'g-1', slow)));
+  assert.equal(results.filter((r) => r === 'tracked').length, 1);
+  assert.equal(fulfils.length, 2);
+  assert.equal(notes.length, 1);
+  assert.match(notes[0], /Tracking added/);
 
   const done = await redis.get(bookKey('555', '01'));
   assert.deepEqual(done.history.map((h) => h.status), ['planning', 'drawing', 'images', 'building', 'review', 'approved', 'submitted']);
