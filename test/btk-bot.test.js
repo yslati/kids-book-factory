@@ -369,14 +369,15 @@ test('/btk share stores the cover and answers with its link, for admins only', a
     shareCover: async (r, cover) => { made.push(cover); return { coverUrl: 'https://cdn.example/previews/yara.jpg', shareUrl: 'https://s.booktokids.com/yara-abc234', teamUrl: 'https://s.booktokids.com/yara-abc234?team=1' }; }
   };
   const image = { url: 'https://cdn.discordapp.com/attachments/1/2/cover.png', content_type: 'image/png', size: 900000 };
+  const photo = { url: 'https://cdn.discordapp.com/attachments/1/3/yara.jpg', content_type: 'image/jpeg', size: 700000 };
   const share = (extra, opts = {}) => respond({
     type: 2,
     data: {
       name: 'btk',
       options: [{ type: 1, name: 'share', options: [
-        { name: 'image', value: 'a1' }, { name: 'name', value: '  Yara  Rita ' }, { name: 'book', value: opts.book || 'the-balance-of-bravery' }, { name: 'age', value: 9 }
+        { name: 'image', value: 'a1' }, { name: 'photo', value: 'a2' }, { name: 'name', value: '  Yara  Rita ' }, { name: 'book', value: opts.book || 'the-balance-of-bravery' }, { name: 'age', value: 9 }
       ] }],
-      resolved: { attachments: { a1: opts.image || image } }
+      resolved: { attachments: { a1: opts.image || image, ...(opts.photo === null ? {} : { a2: opts.photo || photo }) } }
     },
     ...extra
   }, deps);
@@ -385,6 +386,9 @@ test('/btk share stores the cover and answers with its link, for admins only', a
   assert.match((await share(ADMIN, { book: 'nope' })).data.content, /Pick the book/);
   assert.match((await share(ADMIN, { image: { ...image, content_type: 'application/pdf' } })).data.content, /JPEG, PNG or WebP/);
   assert.match((await share(ADMIN, { image: { ...image, url: 'https://evil.example/x.png' } })).data.content, /Attach the cover/);
+  assert.match((await share(ADMIN, { photo: null })).data.content, /Attach the child's photo/);
+  assert.match((await share(ADMIN, { photo: { ...photo, content_type: 'image/heic' } })).data.content, /child's photo must be a JPEG, PNG or WebP/);
+  assert.equal(made.length, 0, 'no link without a usable photo');
 
   const ok = (await share(ADMIN)).data.embeds[0];
   assert.equal(ok.title, '🔗 Share link for Yara Rita');
@@ -392,7 +396,7 @@ test('/btk share stores the cover and answers with its link, for admins only', a
   assert.equal(ok.image.url, 'https://cdn.example/previews/yara.jpg');
   assert.equal(made.length, 1);
   assert.deepEqual({ ...made[0], language: made[0].language.code }, {
-    attachment: image, childName: 'Yara Rita', handle: 'the-balance-of-bravery', bookTitle: 'The Balance of Bravery', age: '9', language: 'en'
+    attachment: image, photo, childName: 'Yara Rita', handle: 'the-balance-of-bravery', bookTitle: 'The Balance of Bravery', age: '9', language: 'en'
   });
 
   const choices = await respond({ type: 4, data: { name: 'btk', options: [{ name: 'share', options: [{ name: 'book', value: 'christ', focused: true }] }] } }, deps);
@@ -400,20 +404,48 @@ test('/btk share stores the cover and answers with its link, for admins only', a
   assert.deepEqual(choices.data.choices, [{ name: 'Christmas Star Rescue', value: 'christmas-star-rescue' }]);
 });
 
-test('shareCover stores the image as a JPEG preview cover', async () => {
+test('shareCover stores the cover and an upright photo an order can find', async () => {
   const sharp = (await import('sharp')).default;
   const png = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#f00' } }).png().toBuffer();
+  // A phone photo lying on its side, with the turn only in its EXIF.
+  const phone = await sharp({ create: { width: 1600, height: 1200, channels: 3, background: '#0f0' } }).jpeg().withMetadata({ orientation: 6 }).toBuffer();
   const { shareCover } = await import('../lib/btk-share.js');
-  const stored = [];
-  const out = await shareCover(null, {
+  const { readPreviewRecord } = await import('../lib/preview-record.js');
+  const { previewPhoto } = await import('../lib/order-feed.js');
+  const redis = fakeRedis();
+  const cover = {
     attachment: { url: 'https://cdn.discordapp.com/a/b/c.png', content_type: 'image/png' },
+    photo: { url: 'https://cdn.discordapp.com/a/b/p.jpg', content_type: 'image/jpeg' },
     childName: 'Yara Rita', handle: 'the-balance-of-bravery', bookTitle: 'The Balance of Bravery', age: '9', language: { code: 'en' }
-  }, { fetchImage: async () => ({ buf: png, contentType: 'image/png' }), put: async (key, body, type) => stored.push({ key, type, jpeg: body[0] === 0xff }) });
-  assert.equal(stored.length, 1);
-  assert.match(stored[0].key, /^previews\/yara-rita_9_en_the-balance-of-bravery_[A-Za-z0-9]+\.jpg$/);
-  assert.deepEqual([stored[0].type, stored[0].jpeg], ['image/jpeg', true]);
-  assert.ok(out.coverUrl.endsWith(stored[0].key));
-  assert.equal(out.shareUrl, '', 'no link without Redis');
+  };
+  const stored = [];
+  const put = async (key, body, type) => stored.push({ key, body, type });
+  const fetchImage = async (url) => (url.endsWith('p.jpg') ? { buf: phone, contentType: 'image/jpeg' } : { buf: png, contentType: 'image/png' });
+  const out = await shareCover(redis, cover, { fetchImage, put });
+
+  assert.equal(stored.length, 2);
+  const [image, photo] = stored;
+  assert.match(image.key, /^previews\/yara-rita_9_en_the-balance-of-bravery_[a-z0-9]+\.jpg$/);
+  assert.deepEqual([image.type, image.body[0] === 0xff], ['image/jpeg', true]);
+  assert.ok(out.coverUrl.endsWith(image.key));
+  const id = /_([a-z0-9]+)\.jpg$/.exec(image.key)[1];
+  assert.equal(photo.key, 'photos/yara-rita_9_en_' + id + '.jpg');
+  const meta = await sharp(photo.body).metadata();
+  assert.deepEqual([meta.width, meta.height], [768, 1024], 'upright, 1024px');
+
+  assert.ok((await previewPhoto(id, (g) => readPreviewRecord(redis, g))).endsWith(photo.key));
+  assert.equal((await readPreviewRecord(redis, id)).themeId, undefined, 'no free fix on a hand-made cover');
+
+  // A small PNG photo is kept as it is.
+  stored.length = 0;
+  await shareCover(redis, cover, { fetchImage: async () => ({ buf: png, contentType: 'image/png' }), put });
+  assert.match(stored[1].key, /\.png$/);
+  assert.equal(stored[1].type, 'image/png');
+
+  const unreadable = async (url) => (url.endsWith('p.jpg') ? { buf: Buffer.from('nope'), contentType: 'image/jpeg' } : fetchImage(url));
+  stored.length = 0;
+  await assert.rejects(shareCover(redis, cover, { fetchImage: unreadable, put }));
+  assert.equal(stored.length, 0, 'nothing stored without a readable photo');
 });
 
 test('/btk book and the Make the book button start an order\'s books for admins only', async () => {
