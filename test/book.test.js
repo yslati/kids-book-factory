@@ -8,7 +8,7 @@ process.env.BOOK_DPI = '150';
 process.env.R2_PUBLIC_BASE_URL = 'https://r2.example';
 const { units, coverLayout, bindingOf, trimOf, BLEED_MM, PAGE_MM, px } = await import('../lib/book/spec.js');
 const { readPlan, planContent, planPrompt, pollPlan, startEdit, startPlan } = await import('../lib/book/plan.js');
-const { artPrompt, checkPage, cutToUnit, strayMarks } = await import('../lib/book/art.js');
+const { artPrompt, checkPage, cutToUnit, heroInFold, strayMarks } = await import('../lib/book/art.js');
 const { MIN_DPI, artDpi, bookPdf, checkPdf, effectiveDpi, innerPages } = await import('../lib/book/pdf.js');
 const { createOrder, expressMethod, orderBody, productUid } = await import('../lib/book/gelato.js');
 const { addTracking, markInProgress, trackingOf } = await import('../lib/book/order-status.js');
@@ -106,7 +106,9 @@ test('prompts quote parent text as data and keep family off-page', () => {
   assert.match(a, /No family member \(parent, grandparent, sibling or other relative\)/);
   assert.match(a, /90% realistic/);
   assert.match(artPrompt(ITEM, plan(), units().at(-1), plan().back_cover), /No text, title, logo, barcode/);
-  assert.match(a, /fold runs down the vertical centre/);
+  assert.match(a, /fold runs down the vertical centre line and the binding hides the middle 6% of the width/);
+  assert.match(a, /No Red Cross emblem/);
+  assert.match(planPrompt(ITEM), /Red Cross emblem .* becomes a pink heart/);
   assert.match(a, /"""\nMia ran.\n"""/);
   assert.match(a, /Reference image 4 is the previous page/);
   assert.doesNotMatch(a, /will be cut off/, 'spreads are drawn at 2:1, nothing is cropped');
@@ -123,18 +125,19 @@ test('a picture names the companions in it and keeps the others out', () => {
 
 test('the checker compares the picture with its scene and looks at the lettering in close-up', async () => {
   const jpeg = await solid(400, 200);
-  const fake = (page, marks) => async (_url, init) => {
+  const fake = (page, marks, hero = false) => async (_url, init) => {
     const body = JSON.parse(init.body);
     asked.push(body);
-    const answer = body.response_format.json_schema.name === 'page_check' ? page : { marks };
+    const name = body.response_format.json_schema.name;
+    const answer = name === 'page_check' ? page : name === 'fold_check' ? { faces: hero ? ['the girl\'s face'] : [], hero } : { marks };
     return { ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify(answer) } }], usage: { prompt_tokens: 1000, completion_tokens: 100 } }) };
   };
   const asked = [];
   const good = { read_text: 'Hi', text_matches: true, bodies: '', artwork_ok: true, scene_ok: true, problems: '' };
-  const context = { scene: 'Mia alone.', cast: [], companions: ['Pip'] };
+  const context = { scene: 'Mia alone.', cast: [], companions: ['Pip'], heroLook: 'Brown bob, yellow raincoat.' };
   const passed = await checkPage(jpeg, 'Hi', { ...context, fetchImpl: fake(good, []) });
   assert.deepEqual({ ...passed, cost: undefined }, { ok: true, problems: '', cost: undefined });
-  assert.ok(Math.abs(passed.cost - (0.004 + 0.0012)) < 1e-9, 'gpt-5.4 for the page, gpt-5.4-mini for the close-up');
+  assert.ok(Math.abs(passed.cost - (0.004 + 0.0012 * 2)) < 1e-9, 'gpt-5.4 for the page, gpt-5.4-mini for the two close-ups');
   const page = asked.find((b) => b.response_format.json_schema.name === 'page_check').messages[0].content;
   assert.match(page.at(-1).text, /Companions not meant to be here: Pip\./);
   assert.equal(asked.find((b) => b.response_format.json_schema.name === 'lettering_check').messages[0].content.length, 3, 'both pages enlarged, then the question');
@@ -142,6 +145,11 @@ test('the checker compares the picture with its scene and looks at the lettering
   assert.deepEqual([wrong.ok, wrong.problems], [false, 'Pip is here']);
   const marked = await checkPage(jpeg, 'Hi', { ...context, fetchImpl: fake(good, ['Hi']) });
   assert.deepEqual([marked.ok, marked.problems], [false, 'Stray marks in the lettering: Hi.']);
+  const fold = asked.find((b) => b.response_format.json_schema.name === 'fold_check').messages[0].content;
+  assert.match(fold.at(-1).text, /Brown bob, yellow raincoat\./);
+  const folded = await checkPage(jpeg, 'Hi', { ...context, fetchImpl: fake(good, [], true) });
+  assert.deepEqual([folded.ok, folded.problems], [false, 'The hero\'s face is on the fold.']);
+  assert.deepEqual(await heroInFold(await solid(200, 200), '', { fetchImpl: async () => { throw new Error('not called'); } }), { hero: false, cost: 0 }, 'a single page has no fold');
   assert.deepEqual(await strayMarks(jpeg, { fetchImpl: async () => { throw new Error('down'); } }), { marks: [], cost: 0 }, 'a failed close-up never fails the page');
 });
 
