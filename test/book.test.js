@@ -7,7 +7,7 @@ import sharp from 'sharp';
 process.env.BOOK_DPI = '150';
 process.env.R2_PUBLIC_BASE_URL = 'https://r2.example';
 const { units, coverLayout, bindingOf, trimOf, BLEED_MM, PAGE_MM, px } = await import('../lib/book/spec.js');
-const { readPlan, planContent, planPrompt } = await import('../lib/book/plan.js');
+const { readPlan, planContent, planPrompt, pollPlan, startEdit, startPlan } = await import('../lib/book/plan.js');
 const { artPrompt, checkPage, cutToUnit, strayMarks } = await import('../lib/book/art.js');
 const { MIN_DPI, artDpi, bookPdf, checkPdf, effectiveDpi, innerPages } = await import('../lib/book/pdf.js');
 const { createOrder, expressMethod, orderBody, productUid } = await import('../lib/book/gelato.js');
@@ -127,20 +127,22 @@ test('the checker compares the picture with its scene and looks at the lettering
     const body = JSON.parse(init.body);
     asked.push(body);
     const answer = body.response_format.json_schema.name === 'page_check' ? page : { marks };
-    return { ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify(answer) } }] }) };
+    return { ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify(answer) } }], usage: { prompt_tokens: 1000, completion_tokens: 100 } }) };
   };
   const asked = [];
   const good = { read_text: 'Hi', text_matches: true, bodies: '', artwork_ok: true, scene_ok: true, problems: '' };
   const context = { scene: 'Mia alone.', cast: [], companions: ['Pip'] };
-  assert.deepEqual(await checkPage(jpeg, 'Hi', { ...context, fetchImpl: fake(good, []) }), { ok: true, problems: '' });
+  const passed = await checkPage(jpeg, 'Hi', { ...context, fetchImpl: fake(good, []) });
+  assert.deepEqual({ ...passed, cost: undefined }, { ok: true, problems: '', cost: undefined });
+  assert.ok(Math.abs(passed.cost - (0.004 + 0.0012)) < 1e-9, 'gpt-5.4 for the page, gpt-5.4-mini for the close-up');
   const page = asked.find((b) => b.response_format.json_schema.name === 'page_check').messages[0].content;
   assert.match(page.at(-1).text, /Companions not meant to be here: Pip\./);
   assert.equal(asked.find((b) => b.response_format.json_schema.name === 'lettering_check').messages[0].content.length, 3, 'both pages enlarged, then the question');
   const wrong = await checkPage(jpeg, 'Hi', { ...context, fetchImpl: fake({ ...good, scene_ok: false, problems: 'Pip is here' }, []) });
-  assert.deepEqual(wrong, { ok: false, problems: 'Pip is here' });
+  assert.deepEqual([wrong.ok, wrong.problems], [false, 'Pip is here']);
   const marked = await checkPage(jpeg, 'Hi', { ...context, fetchImpl: fake(good, ['Hi']) });
-  assert.deepEqual(marked, { ok: false, problems: 'Stray marks in the lettering: Hi.' });
-  assert.deepEqual(await strayMarks(jpeg, { fetchImpl: async () => { throw new Error('down'); } }), [], 'a failed close-up never fails the page');
+  assert.deepEqual([marked.ok, marked.problems], [false, 'Stray marks in the lettering: Hi.']);
+  assert.deepEqual(await strayMarks(jpeg, { fetchImpl: async () => { throw new Error('down'); } }), { marks: [], cost: 0 }, 'a failed close-up never fails the page');
 });
 
 test('drawn art is cut to the unit shape', async () => {
@@ -232,10 +234,11 @@ test('an order makes each book step by step, then waits for approval and sends b
   const upscaled = [];
   const drafts = [];
   const deps = {
-    plan: async () => ({ plan: { ...plan(), title: 'Draft' } }),
-    edit: async (_item, draft) => { drafts.push(draft.title); return { plan: plan() }; },
+    plan: async () => ({ id: 'resp_draft', model: 'gpt-5.4', kind: 'draft' }),
+    edit: async (_item, draft) => { drafts.push(draft.title); return { id: 'resp_edit', model: 'gpt-5.4', kind: 'edit' }; },
+    poll: async (job) => (job.kind === 'draft' ? { plan: { ...plan(), title: 'Draft' }, cost: 0.2 } : { plan: plan(), cost: 0.1 }),
     draw: async (item, p, unit) => ({ jpeg: await solid(unit.kind === 'spread' ? 400 : 200, 200), cost: 0.1 }),
-    check: async (_jpeg, text) => ({ ok: text !== 'Text s04', problems: 'misspelt' }),
+    check: async (_jpeg, text) => ({ ok: text !== 'Text s04', problems: 'misspelt', cost: 0.01 }),
     dims: async () => HARDCOVER,
     upscale: async (url) => { upscaled.push(url); const m = await sharp(stored.get(url)).metadata(); return { jpeg: await solid(Math.round(m.width * 2.5), Math.round(m.height * 2.5)), cost: 0.01 }; },
     wrap: async (_back, _front, size) => { wraps.push(size); return { image: await solid(Math.round(size.width), Math.round(size.height), '#334455'), cost: 0.05 }; },
@@ -256,6 +259,9 @@ test('an order makes each book step by step, then waits for approval and sends b
   assert.equal(drawn.status, Status.images);
   assert.deepEqual(drafts, ['Draft', 'Draft'], 'each draft plan is edited once');
   assert.equal(drawn.plan.title, 'Mia and the Moon Garden');
+  assert.equal(drawn.planJob, null);
+  // Story 0.30, 18 drawings at 0.10 plus 2 redraws of s04, each checked at 0.01.
+  assert.ok(Math.abs(drawn.cost - (0.3 + 20 * 0.1 + 20 * 0.01)) < 1e-9, 'the story and the checks are costed');
   assert.equal(cards.filter((c) => c[2] === 'images').length, 2);
   assert.equal(drawn.versions.p01.length, 1);
   assert.equal(drawn.versions.p01[0].source, 'drawn');
@@ -275,7 +281,7 @@ test('an order makes each book step by step, then waits for approval and sends b
   assert.deepEqual(wraps[0], { width: 468, height: 325, backFace: { left: 17, top: 17, width: 206, height: 291 }, frontFace: { left: 245, top: 17, width: 206, height: 291 } });
   assert.match(one.wrapKey, /hires\/wrap-[0-9a-f]{12}\.jpg$/);
   assert.deepEqual(one.versions.wrap.map((v) => [v.key, v.source]), [[one.wrapKey, 'drawn']]);
-  assert.ok(one.cost > 1.8 + 0.05, 'painting is costed');
+  assert.ok(one.cost > 2.5 + 0.05, 'painting is costed');
   // 18 artworks, the cover and the wrap upscaled once each, and costed.
   assert.equal(upscaled.length, 2 * 20);
   assert.equal(new Set(upscaled).size, 2 * 20);
@@ -352,6 +358,84 @@ test('a step that keeps failing stops the book with a Retry card; stalled books 
   assert.deepEqual(kicked, [bookKey('9', '01')]);
 });
 
+test('the plan is queued as a background response and read until done, with its cost', async () => {
+  const sent = [];
+  const answers = [{ id: 'resp_1', status: 'queued' }];
+  const fetchImpl = async (url, init = {}) => {
+    sent.push([url, init.method || 'GET', init.body ? JSON.parse(init.body) : null]);
+    return { ok: true, json: async () => answers.shift() };
+  };
+  const job = await startPlan(ITEM, { fetchImpl, model: 'gpt-5.4' });
+  assert.deepEqual(job, { id: 'resp_1', model: 'gpt-5.4', kind: 'draft' });
+  const body = sent[0][2];
+  assert.equal(sent[0][0], 'https://api.openai.com/v1/responses');
+  assert.equal(body.background, true);
+  assert.equal(body.text.format.name, 'book_plan');
+  assert.deepEqual(body.input[0].content.map((c) => c.type), ['input_text', 'input_image', 'input_image']);
+
+  answers.push({ id: 'resp_1', status: 'in_progress' });
+  assert.equal(await pollPlan(job, { fetchImpl }), null);
+  assert.equal(sent.at(-1)[0], 'https://api.openai.com/v1/responses/resp_1');
+  const usage = { input_tokens: 10000, input_tokens_details: { cached_tokens: 2000 }, output_tokens: 20000 };
+  const message = (text) => [{ type: 'reasoning' }, { type: 'message', content: [{ type: 'output_text', text }] }];
+  answers.push({ id: 'resp_1', status: 'completed', usage, output: message(JSON.stringify({ details: [], ...plan() })) });
+  const done = await pollPlan(job, { fetchImpl });
+  assert.equal(done.plan.title, 'Mia and the Moon Garden');
+  assert.ok(Math.abs(done.cost - (8000 * 2.5 + 2000 * 0.25 + 20000 * 15) / 1e6) < 1e-9);
+  answers.push({ id: 'resp_1', status: 'completed', usage, output: message('{"title":') });
+  assert.equal((await pollPlan(job, { fetchImpl })).error, 'plan-invalid: not JSON');
+  answers.push({ id: 'resp_1', status: 'failed', usage, error: { message: 'server error' } });
+  const failed = await pollPlan(job, { fetchImpl });
+  assert.equal(failed.error, 'plan-openai-failed: server error');
+  assert.ok(failed.cost > 0, 'a failed request is still costed');
+
+  answers.push({ id: 'resp_2', status: 'queued' });
+  const edit = await startEdit(ITEM, plan(), { fetchImpl, model: 'gpt-5.4' });
+  assert.equal(edit.kind, 'edit');
+  assert.match(sent.at(-1)[2].input[0].content.at(-1).text, /act as the book's editor/);
+});
+
+test('a slow plan is read across steps; a failed one is costed and queued again', async () => {
+  const redis = memoryRedis();
+  const queue = [];
+  await startBooks(redis, { id: 8, name: '#btk-8', line_items: [{ product_id: 1, title: 'B', variant_title: 'Softcover', quantity: 1, properties: [{ name: '_photo_url', value: 'https://r2.example/p.jpg' }, { name: '_preview_url', value: 'https://r2.example/c.jpg' }] }] },
+    { details: async () => ({}), kick: async (k) => queue.push(k), post: async () => {} });
+  const key = bookKey('8', '01');
+  let queued = 0;
+  const polls = [null, null, { error: 'plan-openai-failed: server error', cost: 0.05 }, null, { plan: plan(), cost: 0.2 }, { plan: plan(), cost: 0.1 }];
+  const deps = {
+    plan: async () => ({ id: 'resp_' + ++queued, model: 'gpt-5.4', kind: 'draft' }),
+    edit: async () => ({ id: 'resp_' + ++queued, model: 'gpt-5.4', kind: 'edit' }),
+    poll: async () => polls.shift(),
+    kick: async (k) => queue.push(k), card: async () => {}, now: () => 0, sleep: async () => {}
+  };
+  // Queued, then still running past this step's wait: the step ends and the next reads on.
+  await runStep(redis, queue.shift(), deps);
+  assert.equal((await redis.get(key)).planJob.id, 'resp_1');
+  const real = Date.now;
+  let t = real();
+  Date.now = () => (t += 300000);
+  try {
+    await runStep(redis, queue.shift(), deps);
+  } finally {
+    Date.now = real;
+  }
+  assert.equal((await redis.get(key)).planJob.id, 'resp_1', 'still waiting on the same request');
+  await runStep(redis, queue.shift(), deps);
+  const failed = await redis.get(key);
+  assert.equal(failed.planJob, null);
+  assert.equal(failed.fails, 1);
+  assert.ok(Math.abs(failed.cost - 0.05) < 1e-9);
+  while (queue.length && failed.status !== Status.drawing) {
+    await runStep(redis, queue.shift(), deps);
+    if ((await redis.get(key)).status === Status.drawing) break;
+  }
+  const book = await redis.get(key);
+  assert.equal(book.status, Status.drawing);
+  assert.equal(queued, 3, 'draft queued twice, then the editor');
+  assert.ok(Math.abs(book.cost - 0.35) < 1e-9);
+});
+
 test('each book has one status message, posted once and then edited', async () => {
   const book = { orderId: '7', number: 'BTK-7', itemId: '01', binding: 'hardcover', item: { child_name: 'Mia', product_title: 'Moon' }, status: Status.drawing, unit: 3, tries: 1, cost: 0.5, flags: {}, history: [{ status: 'planning', at: 0 }, { status: 'drawing', at: 60000 }] };
   assert.match(progressMessage(book).content, /Drawing the pages: pages 6–7 \(4 of 18\), redraw 1/);
@@ -372,7 +456,7 @@ test('each book has one status message, posted once and then edited', async () =
 
 test('the planner sees the cover and the photo; steps go out through QStash', async () => {
   const content = planContent({ ...ITEM, assets: { front_cover: 'https://img/c.jpg', child_photo: 'https://img/p.jpg' } });
-  assert.deepEqual(content.slice(1).map((c) => c.image_url.url), ['https://img/c.jpg', 'https://img/p.jpg']);
+  assert.deepEqual(content.slice(1).map((c) => c.image_url), ['https://img/c.jpg', 'https://img/p.jpg']);
   assert.match(content[0].text, /read off the approved cover/);
 
   const calls = [];
