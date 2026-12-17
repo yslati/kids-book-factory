@@ -138,3 +138,30 @@ test('a run already going is not started twice', async () => {
   assert.deepEqual(await syncHardcoverOffer({ query: fakeShop().query, redis }), { skipped: 'running' });
   assert.ok(kv.has('kbf:hardcover-offer:lock'), 'the other run keeps its lock');
 });
+
+test('a call during a run makes that run go once more, then the lock is freed', async () => {
+  const kv = new Map();
+  const redis = {
+    async set(k, v, o = {}) { if (o.nx && kv.has(k)) return null; kv.set(k, v); return 'OK'; },
+    async get(k) { return kv.has(k) ? kv.get(k) : null; },
+    async del(k) { return kv.delete(k) ? 1 : 0; }
+  };
+  const shop = fakeShop({ on: false });
+  let reads = 0;
+  let inner = null;
+  const query = async (q, v) => {
+    if (/query OfferSettings/.test(q) && ++reads === 1) inner = await syncHardcoverOffer({ query, redis });
+    return shop.query(q, v);
+  };
+  await syncHardcoverOffer({ query, redis });
+  assert.deepEqual(inner, { skipped: 'running' });
+  assert.equal(reads, 2, 'ran once more for the call it missed');
+  assert.equal(kv.size, 0, 'lock and mark cleared');
+});
+
+test('the sync link page says what the discounts are', async () => {
+  const { summary } = await import('../lib/cron/hardcover-offer.js');
+  assert.match(summary({ on: true, percent: 15, hardcovers: 114, discounts: 2 }), /15% off a 2nd hardcover, 114 hardcovers in 2 discounts/);
+  assert.match(summary({ on: false }), /off in the published theme/);
+  assert.match(summary({ skipped: 'running' }), /running/);
+});

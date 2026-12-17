@@ -160,3 +160,23 @@ test('intake: signed orders get 200, anything else 401, wrong method 405', async
   await webhook(get, r);
   assert.equal(r.statusCode, 405);
 });
+
+test('app webhooks: a product or theme change signed with the app secret is taken; others are refused', async (t) => {
+  const saved = { app: process.env.SHOPIFY_CLIENT_SECRET, store: process.env.SHOPIFY_WEBHOOK_SECRET };
+  process.env.SHOPIFY_CLIENT_SECRET = 'test-app-secret';
+  process.env.SHOPIFY_WEBHOOK_SECRET = SECRET;
+  t.after(() => {
+    for (const [k, v] of [['SHOPIFY_CLIENT_SECRET', saved.app], ['SHOPIFY_WEBHOOK_SECRET', saved.store]]) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  });
+  t.mock.method(console, 'error', () => {});
+  const body = JSON.stringify({ id: 1 });
+  let r = res();
+  await webhook(req(body, { 'x-shopify-topic': 'products/update', 'x-shopify-hmac-sha256': sign(body, 'test-app-secret') }), r);
+  assert.equal(r.statusCode, 200);
+  r = res();
+  await webhook(req(body, { 'x-shopify-topic': 'products/update', 'x-shopify-hmac-sha256': sign(body, 'someone-else') }), r);
+  assert.equal(r.statusCode, 401);
+  r = res();
+  await webhook(req(body, { 'x-shopify-topic': 'orders/create', 'x-shopify-hmac-sha256': sign(body, 'test-app-secret') }), r);
+  assert.equal(r.statusCode, 401, 'the app secret only opens the offer topics');
+});

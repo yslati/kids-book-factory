@@ -83,6 +83,10 @@
       "destination": "/api/cron/review?order=:order&item=:item"
     },
     {
+      "source": "/offer-sync",
+      "destination": "/api/cron/hardcover-offer"
+    },
+    {
       "source": "/discord",
       "destination": "/api/discord"
     },
@@ -178,7 +182,7 @@
     },
     {
       "path": "/api/cron/hardcover-offer",
-      "schedule": "*/15 * * * *"
+      "schedule": "30 4 * * *"
     },
     {
       "path": "/api/cron/upload-reminders",
