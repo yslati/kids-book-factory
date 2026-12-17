@@ -187,10 +187,6 @@
     {
       "path": "/api/cron/upload-reminders",
       "schedule": "0 9 * * *"
-    },
-    {
-      "path": "/api/cron/order-tags",
-      "schedule": "*/10 * * * *"
     }
   ]
 }
