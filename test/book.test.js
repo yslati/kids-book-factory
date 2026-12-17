@@ -12,7 +12,7 @@ const { artPrompt, checkPage, cutToUnit, heroInFold, strayMarks } = await import
 const { MIN_DPI, artDpi, bookPdf, checkPdf, effectiveDpi, innerPages } = await import('../lib/book/pdf.js');
 const { createOrder, expressMethod, orderBody, productUid } = await import('../lib/book/gelato.js');
 const { addTracking, markInProgress, trackingOf } = await import('../lib/book/order-status.js');
-const { Status, failureText, approveBook, approvePages, syncTracking, syncUntracked, dpiLine, automationOn, bookKey, nextStep, pdfName, progressMessage, runStep, showProgress, startBooks, resumeStalled, reviewMessage, switchFromSettings } = await import('../lib/book/job.js');
+const { Status, failureText, approveBook, approvePages, reopenPages, syncTracking, syncUntracked, dpiLine, automationOn, bookKey, nextStep, pdfName, progressMessage, runStep, showProgress, startBooks, resumeStalled, reviewMessage, switchFromSettings } = await import('../lib/book/job.js');
 
 function memoryRedis() {
   const kv = new Map();
@@ -740,3 +740,68 @@ test('the Shopify order is marked In progress, then fulfilled with the tracking'
   assert.equal(trackingOf({ fulfillmentStatus: 'shipped', shipment: { packages: [{ trackingCode: '' }] } }), null);
   assert.equal(trackingOf({ ...GELATO_SHIPPED, fulfillmentStatus: 'in_production', shippedAt: null }), null, 'a code while printing is not shipped');
 });
+
+test('a sent book goes back to its pages: a draft is deleted or kept as chosen, a paid order is never changed', async () => {
+  const noop = async () => {};
+  const setup = async () => {
+    const redis = memoryRedis();
+    await redis.set('kbf:bookorder:555', { number: 'BTK-1047', items: ['01', '02'], shipping: {} });
+    for (const itemId of ['01', '02']) await redis.set(bookKey('555', itemId), { orderId: '555', itemId, number: 'BTK-1047', binding: 'hardcover', status: Status.submitted, gelatoOrderId: 'g-1', gelatoOrderType: 'draft', pdfKey: 'books/' + itemId + '.pdf' });
+    await redis.set('kbf:gelato:g-1', '555');
+    await redis.zadd('kbf:gelato:untracked', { score: 1, member: 'g-1' });
+    return redis;
+  };
+  const key = bookKey('555', '01');
+  const draft = async () => ({ orderType: 'draft', fulfillmentStatus: 'draft' });
+  const paid = async () => ({ orderType: 'order', fulfillmentStatus: 'in_production' });
+
+  // Nothing is deleted without a choice: the page is asked what to do.
+  let redis = await setup();
+  const removed = [];
+  const remove = async (id) => removed.push(id);
+  await assert.rejects(reopenPages(redis, key, { get: draft, remove, progress: noop }), (e) => e.ask && e.ask.kind === 'draft');
+  assert.deepEqual([removed, (await redis.get(key)).status], [[], Status.submitted]);
+
+  // Delete: the draft goes, the other book waits approved, both go out again together.
+  await reopenPages(redis, key, { gelato: 'delete', get: draft, remove, progress: noop });
+  assert.deepEqual(removed, ['g-1']);
+  assert.equal((await redis.get(key)).status, Status.images);
+  assert.equal((await redis.get(bookKey('555', '02'))).status, Status.approved);
+  assert.equal(await redis.get('kbf:gelato:g-1'), null);
+  assert.equal(await redis.zscore('kbf:gelato:untracked', 'g-1'), null);
+  await redis.set(key, { ...(await redis.get(key)), status: Status.review });
+  const sent = [];
+  const create = async (_order, books) => { sent.push(books.map((b) => b.itemId)); return { id: 'g-2', orderType: 'draft' }; };
+  assert.match(await approveBook(redis, '555', '01', 'admin', { create }), /`g-2`\.$/);
+  assert.deepEqual(sent, [['01', '02']]);
+
+  // Keep a draft: it stays in Gelato and the other book stays in it.
+  redis = await setup();
+  await reopenPages(redis, key, { gelato: 'keep', get: draft, remove, progress: noop });
+  assert.deepEqual(removed, ['g-1'], 'no second delete');
+  assert.equal((await redis.get(bookKey('555', '02'))).status, Status.submitted);
+
+  // A paid order: warned, never deleted; editing anyway sends a new order for this book only.
+  redis = await setup();
+  await assert.rejects(reopenPages(redis, key, { get: paid, remove, progress: noop }), (e) => e.ask && e.ask.kind === 'paid' && /in_production/.test(e.ask.text));
+  await assert.rejects(reopenPages(redis, key, { gelato: 'delete', get: paid, remove, progress: noop }), /no longer a draft/);
+  await reopenPages(redis, key, { gelato: 'keep', get: paid, remove, progress: noop });
+  assert.deepEqual(removed, ['g-1']);
+  assert.deepEqual((await redis.get(key)).earlierOrders, ['g-1']);
+  await redis.set(key, { ...(await redis.get(key)), status: Status.review });
+  sent.length = 0;
+  assert.match(await approveBook(redis, '555', '01', 'admin', { create }), /A new order: the earlier one \(`g-1`\) stays as it is\./);
+  assert.deepEqual(sent, [['01']]);
+  assert.equal(await redis.get('kbf:gelato:g-1'), '555', 'the paid order is still tracked');
+
+  // An order Gelato no longer has: straight back, nothing to ask.
+  redis = await setup();
+  await reopenPages(redis, key, { get: async () => { throw Object.assign(new Error('gelato-404'), { status: 404 }); }, remove, progress: noop });
+  assert.equal((await redis.get(key)).status, Status.images);
+
+  // An approved book waiting for the others goes straight back too.
+  await redis.set(key, { ...(await redis.get(key)), status: Status.approved });
+  await reopenPages(redis, key, { progress: noop });
+  assert.equal((await redis.get(key)).status, Status.images);
+});
+
