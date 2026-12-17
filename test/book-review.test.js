@@ -12,7 +12,7 @@ const { readPlan } = await import('../lib/book/plan.js');
 const { fixPrompt } = await import('../lib/book/art.js');
 const { reviewToken, verifyReviewToken, reviewUrl } = await import('../lib/book/review-link.js');
 const {
-  Status, UNITS, approvePages, bookKey, deleteUpload, imagesMessage, pickVersion, pickWrap, printWidth, queueFix, queueUpscale, queueWrapFix, reopenPages, replaceUnit, replaceWrap, runStep, upscaleFactor
+  Status, UNITS, approvePages, backKey, bookKey, deleteUpload, imagesMessage, pickVersion, pickWrap, printWidth, queueFix, queueUpscale, queueWrapFix, reopenPages, replaceUnit, replaceWrap, runStep, upscaleFactor
 } = await import('../lib/book/job.js');
 const { renderReview, handler } = await import('../lib/book/review.js');
 
@@ -233,6 +233,38 @@ test('while the PDF waits for approval the covers show and a page change reopens
 
   await redis.set(key, { ...book, status: Status.building, fixes: [] });
   await assert.rejects(pickVersion(redis, key, 's04', 'books/x/01/s04.jpg'), /checked or approved/);
+});
+
+test('a book can go back to the page check while its PDF is built or waits for approval', async () => {
+  const redis = memoryRedis();
+  const key = await storedBook(redis);
+  const stored = await redis.get(key);
+  await redis.set(key, { ...stored, status: Status.review, pdfKey: 'books/x/01/a.pdf', pdfPages: 35 });
+  assert.match(renderReview(await redis.get(key), 'tok'), /data-act="reopen">Back to Check pages/);
+
+  // Mid-build the request waits for the running step, which keeps its work.
+  await redis.set(key, { ...stored, status: Status.building });
+  assert.match(renderReview(await redis.get(key), 'tok'), /data-act="reopen">Back to Check pages/);
+  const kicked = [];
+  await reopenPages(redis, key, { progress: noop, kick: async (k) => kicked.push(k) });
+  assert.deepEqual([(await redis.get(key)).status, kicked], [Status.building, [key]]);
+  assert.match(renderReview(await redis.get(key), 'tok', { goingBack: true }), /Going back to Check pages/);
+  let built = 0;
+  const deps = { upscale: async () => { built++; return { jpeg: await solid(10, 10), cost: 0.02 }; }, put: noop, progress: noop, kick: noop, card: noop };
+  assert.equal(await runStep(redis, key, deps), Status.images);
+  assert.equal(built, 0, 'a pending request stops the build before the next step');
+  assert.equal(await redis.get(backKey(key)), null);
+
+  // A request made during a step applies when that step ends.
+  await redis.set(key, { ...stored, status: Status.building });
+  const during = { ...deps, upscale: async () => { await redis.set(backKey(key), 1); return deps.upscale(); } };
+  assert.equal(await runStep(redis, key, during), Status.images);
+  const after = await redis.get(key);
+  assert.ok(Object.keys(after.hires || {}).length, 'the upscaled pages are kept for the next build');
+
+  await redis.set(backKey(key), 1);
+  await approvePages(redis, key, 'tester', { kick: noop, progress: noop });
+  assert.equal(await redis.get(backKey(key)), null, 'approving the pages again drops an old request');
 });
 
 test('the cover wrap can be painted again, replaced or switched back while the PDF waits for approval', async () => {
