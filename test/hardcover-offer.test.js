@@ -38,11 +38,12 @@ function fakeShop({ on = true, hardcovers = 115, discounts = [] } = {}) {
       { id: variant(i * 2 + 3), selectedOptions: [{ name: 'Cover', value: 'Softcover' }] }
     ] }
   }));
+  const edit = (held, items) => held.filter((v) => !(items.productVariantsToRemove || []).includes(v)).concat(items.productVariantsToAdd.filter((v) => !held.includes(v)));
   const apply = (d, input) => {
-    const g = input.customerGets.items.products;
-    d.variants = d.variants.filter((v) => !(g.productVariantsToRemove || []).includes(v)).concat(g.productVariantsToAdd.filter((v) => !d.variants.includes(v)));
+    d.variants = edit(d.variants, input.customerGets.items.products);
+    d.buys = edit(d.buys, input.customerBuys.items.products);
+    d.collections = [];
     d.markets = input.context.markets.add;
-    d.collections = input.customerBuys.items.collections.add;
     d.title = input.title;
     d.percent = input.customerGets.value.discountOnQuantity.effect.percentage;
   };
@@ -54,7 +55,7 @@ function fakeShop({ on = true, hardcovers = 115, discounts = [] } = {}) {
       const start = Number(vars.after || 0);
       return { products: { nodes: products.slice(start, start + 100), pageInfo: { hasNextPage: start + 100 < products.length, endCursor: String(start + 100) } } };
     }
-    if (name === 'collections') return { collections: { nodes: [{ id: 'c1' }, { id: 'c2' }] }, markets: { nodes: [
+    if (name === 'markets') return { markets: { nodes: [
       { id: 'm-us', name: 'United States', status: 'ACTIVE' },
       { id: 'm-pair', name: 'Eurozone – 2 hardcovers ship free', status: 'ACTIVE' }
     ] } };
@@ -65,14 +66,15 @@ function fakeShop({ on = true, hardcovers = 115, discounts = [] } = {}) {
       return { id, automaticDiscount: {
         title: d.title, status: d.status,
         context: { markets: { nodes: d.markets.map((m) => ({ id: m })) } },
-        customerBuys: { items: { collections: { nodes: d.collections.map((c) => ({ id: c })) } } },
+        customerBuys: { items: { productVariants: { nodes: d.buys.map((v) => ({ id: v })) }, collections: { nodes: d.collections.map((c) => ({ id: c })) } } },
         customerGets: { value: { effect: { percentage: d.percent } }, items: { productVariants: { nodes: d.variants.map((v) => ({ id: v })) } } }
       } };
     }) };
     if (name === 'discountAutomaticBxgyCreate') {
       assert.deepEqual(vars.d.tags, [TAG]);
-      assert.ok(!('remove' in vars.d.context.markets) && !('productVariantsToRemove' in vars.d.customerGets.items.products), 'no remove lists on creation');
-      const d = { id: 'gid://shopify/DiscountAutomaticNode/' + state.next++, status: 'ACTIVE', variants: [] };
+      assert.ok(!('remove' in vars.d.context.markets) && !('productVariantsToRemove' in vars.d.customerGets.items.products) &&
+        !('productVariantsToRemove' in vars.d.customerBuys.items.products), 'no remove lists on creation');
+      const d = { id: 'gid://shopify/DiscountAutomaticNode/' + state.next++, status: 'ACTIVE', variants: [], buys: [] };
       apply(d, vars.d);
       state.discounts.set(d.id, d);
       return { [name]: { automaticDiscountNode: { id: d.id }, userErrors: [] } };
@@ -86,17 +88,21 @@ function fakeShop({ on = true, hardcovers = 115, discounts = [] } = {}) {
   return { query, calls, state };
 }
 
-test('on: hardcovers of listed books are spread over discounts that leave out pair markets', async () => {
+test('on: any two hardcovers meet in one discount; softcovers and pair markets stay out', async () => {
   const shop = fakeShop({ hardcovers: 116 });
   const result = await syncHardcoverOffer({ query: shop.query });
   assert.equal(result.hardcovers, 115, 'a book in no collection is left out');
-  assert.equal(result.discounts, 2);
+  assert.equal(result.discounts, 3, 'groups A+A, A+B, B+B');
   const made = [...shop.state.discounts.values()];
-  assert.deepEqual(made.map((d) => d.variants.length), [58, 57]);
-  assert.deepEqual(made.map((d) => d.title), ['One more story to treasure: 2nd hardcover 15% off', 'One more story to treasure: 15% off the 2nd hardcover']);
-  assert.ok(made.every((d) => d.percent === 0.15));
-  assert.ok(made.every((d) => d.markets.join() === 'm-us' && d.collections.join() === 'c1,c2'));
-  assert.ok(!made.flatMap((d) => d.variants).includes(variant(2)));
+  assert.deepEqual(made.map((d) => [d.buys.length, d.variants.length]), [[58, 58], [58, 57], [57, 57]]);
+  assert.equal(new Set(made.map((d) => d.title)).size, 3);
+  assert.equal(made[0].title, 'One more story to treasure: 2nd hardcover 15% off');
+  assert.ok(made.every((d) => d.percent === 0.15 && d.markets.join() === 'm-us'));
+  const all = made.flatMap((d) => d.buys.concat(d.variants));
+  assert.ok(all.every((v) => Number(v.split('/').pop()) % 2 === 0), 'hardcovers only on both sides');
+  assert.ok(!all.includes(variant(2)));
+  const first = (v) => made.some((d) => d.buys.includes(v));
+  assert.ok(all.every(first));
 
   const again = await syncHardcoverOffer({ query: shop.query });
   assert.deepEqual(again.done, [], 'nothing to write when it already matches');
@@ -107,17 +113,17 @@ test('a new book is added, a switched-off offer is deactivated, and switched bac
   await syncHardcoverOffer({ query: shop.query });
   const grown = fakeShop({ hardcovers: 102, discounts: [...shop.state.discounts.values()] });
   const result = await syncHardcoverOffer({ query: grown.query });
-  assert.deepEqual(result.done.map((d) => d.action), ['updated', 'created'], '101 hardcovers need a second discount');
-  assert.equal([...grown.state.discounts.values()].flatMap((d) => d.variants).length, 101);
+  assert.deepEqual(result.done.map((d) => d.action), ['updated', 'created', 'created'], '101 hardcovers need two groups');
+  assert.equal(new Set([...grown.state.discounts.values()].flatMap((d) => d.variants)).size, 101);
 
   const off = fakeShop({ on: false, discounts: [...grown.state.discounts.values()] });
   const stopped = await syncHardcoverOffer({ query: off.query });
-  assert.deepEqual(stopped.done.map((d) => d.action), ['deactivated', 'deactivated']);
+  assert.deepEqual(stopped.done.map((d) => d.action), ['deactivated', 'deactivated', 'deactivated']);
   assert.ok(!off.calls.includes('products'), 'off reads no products');
 
   const back = fakeShop({ hardcovers: 102, discounts: [...off.state.discounts.values()] });
   const started = await syncHardcoverOffer({ query: back.query });
-  assert.deepEqual(started.done.map((d) => d.action), ['activated', 'activated']);
+  assert.deepEqual(started.done.map((d) => d.action), ['activated', 'activated', 'activated']);
 });
 
 test('fewer groups delete the spare discount; a Shopify refusal throws', async () => {
@@ -125,11 +131,21 @@ test('fewer groups delete the spare discount; a Shopify refusal throws', async (
   await syncHardcoverOffer({ query: shop.query });
   const fewer = fakeShop({ hardcovers: 60, discounts: [...shop.state.discounts.values()] });
   const result = await syncHardcoverOffer({ query: fewer.query });
-  assert.deepEqual(result.done.map((d) => d.action), ['updated', 'deleted']);
+  assert.deepEqual(result.done.map((d) => d.action), ['updated', 'deleted', 'deleted']);
 
   const failing = fakeShop();
   const query = async (q, v) => (/BxgyCreate/.test(q) ? { discountAutomaticBxgyCreate: { userErrors: [{ message: 'limit is 100' }] } } : failing.query(q, v));
   await assert.rejects(syncHardcoverOffer({ query }), /limit is 100/);
+});
+
+test('a discount whose buy side is any book is replaced', async () => {
+  const old = { id: 'gid://shopify/DiscountAutomaticNode/1', title: 'old', status: 'ACTIVE', percent: 0.15, markets: ['m-us'], collections: ['c1'], buys: [], variants: [variant(4)] };
+  const shop = fakeShop({ hardcovers: 3, discounts: [old] });
+  const result = await syncHardcoverOffer({ query: shop.query });
+  assert.deepEqual(result.done.map((d) => d.action), ['deleted', 'created']);
+  const [made] = [...shop.state.discounts.values()];
+  assert.deepEqual(made.buys, made.variants);
+  assert.deepEqual(made.collections, []);
 });
 
 test('a run already going is not started twice', async () => {
