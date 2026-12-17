@@ -8,14 +8,14 @@ const settings = (current) => head + JSON.stringify({ current });
 const variant = (n) => 'gid://shopify/ProductVariant/' + n;
 
 test('the offer settings follow the theme, with the schema defaults', () => {
-  assert.deepEqual(offerFromSettings(settings({ sb_enabled: true })), { on: true, percent: 15, headline: 'Double the magic' });
+  assert.deepEqual(offerFromSettings(settings({ sb_enabled: true })), { on: true, percent: 15, headline: 'One more story to treasure' });
   assert.deepEqual(offerFromSettings(settings({ sb_enabled: true, sb_percent: 20, sb_headline: ' Spring magic ' })), { on: true, percent: 20, headline: 'Spring magic' });
   assert.equal(offerFromSettings(settings({ sb_enabled: true, sb_percent: 0 })).percent, 15);
   assert.equal(offerFromSettings(settings({})).on, false);
   assert.equal(offerFromSettings('not json').on, false);
-  const offer = { headline: 'Double the magic', percent: 15 };
-  assert.equal(offerTitle(offer), 'Double the magic: 2nd hardcover 15% off');
-  assert.equal(offerTitle(offer, 1), 'Double the magic: 15% off the 2nd hardcover');
+  const offer = { headline: 'One more story to treasure', percent: 15 };
+  assert.equal(offerTitle(offer), 'One more story to treasure: 2nd hardcover 15% off');
+  assert.equal(offerTitle(offer, 1), 'One more story to treasure: 15% off the 2nd hardcover');
   assert.equal(new Set([0, 1, 2, 3, 4].map((i) => offerTitle(offer, i))).size, 5, 'titles stay unique');
 });
 
@@ -93,7 +93,7 @@ test('on: hardcovers of listed books are spread over discounts that leave out pa
   assert.equal(result.discounts, 2);
   const made = [...shop.state.discounts.values()];
   assert.deepEqual(made.map((d) => d.variants.length), [58, 57]);
-  assert.deepEqual(made.map((d) => d.title), ['Double the magic: 2nd hardcover 15% off', 'Double the magic: 15% off the 2nd hardcover']);
+  assert.deepEqual(made.map((d) => d.title), ['One more story to treasure: 2nd hardcover 15% off', 'One more story to treasure: 15% off the 2nd hardcover']);
   assert.ok(made.every((d) => d.percent === 0.15));
   assert.ok(made.every((d) => d.markets.join() === 'm-us' && d.collections.join() === 'c1,c2'));
   assert.ok(!made.flatMap((d) => d.variants).includes(variant(2)));
