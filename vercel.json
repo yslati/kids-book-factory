@@ -165,10 +165,6 @@
       "schedule": "0 5 * * *"
     },
     {
-      "path": "/api/cron/book",
-      "schedule": "0 8 * * *"
-    },
-    {
       "path": "/api/cron/hardcover-offer",
       "schedule": "30 4 * * *"
     }
