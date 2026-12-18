@@ -90,7 +90,7 @@ test('a Node deprecation warning alone is not reported', async (t) => {
     console.error('(node:7) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead.');
     return res.status(200).json({ day: '2026-10-21', posted: true });
   });
-  await handler(mockReq({ method: 'GET', url: '/api/cron/daily-summary' }), mockRes());
+  await handler(mockReq({ method: 'GET', url: '/api/cron/daily' }), mockRes());
   assert.equal(posts.length, 0);
 });
 

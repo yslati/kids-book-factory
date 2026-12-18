@@ -157,20 +157,8 @@
   ],
   "crons": [
     {
-      "path": "/api/cron/daily-summary",
+      "path": "/api/cron/daily",
       "schedule": "0 6 * * *"
-    },
-    {
-      "path": "/api/cron/higgsfield",
-      "schedule": "0 7 * * *"
-    },
-    {
-      "path": "/api/cron/fal",
-      "schedule": "0 7 * * *"
-    },
-    {
-      "path": "/api/cron/openai",
-      "schedule": "0 7 * * *"
     },
     {
       "path": "/api/cron/covers",
@@ -183,10 +171,6 @@
     {
       "path": "/api/cron/hardcover-offer",
       "schedule": "30 4 * * *"
-    },
-    {
-      "path": "/api/cron/upload-reminders",
-      "schedule": "0 9 * * *"
     }
   ]
 }

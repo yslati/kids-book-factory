@@ -3,11 +3,10 @@ import assert from 'node:assert/strict';
 import {
   LINK_SECONDS, MAX_FILE_BYTES, MAX_LINK_BYTES, MAX_LINK_FILES,
   MAX_AHEAD_SECONDS, claimPending, expireLink, extendLink, folderOf, folderPhotos, isActive, isUploadCode, linkUsage, newUploadCode, openLink, readLink,
-  reserveUpload, sniffImage, timeLeft, unusedExpired
+  reserveUpload, sniffImage, timeLeft
 } from '../lib/customer-upload.js';
 import { handleCustomerUpload } from '../lib/customer-upload-handler.js';
 import { customerMessage, respond } from '../lib/btk-bot.js';
-import { reminderMessage } from '../lib/cron/upload-reminders.js';
 
 const MB = 1024 * 1024;
 
@@ -15,8 +14,6 @@ const MB = 1024 * 1024;
 function fakeRedis() {
   const strings = new Map();
   const hashes = new Map();
-  const zsets = new Map();
-  const zset = (k) => zsets.get(k) || zsets.set(k, new Map()).get(k);
   const hash = (k) => hashes.get(k) || hashes.set(k, {}).get(k);
   return {
     strings,
@@ -28,10 +25,7 @@ function fakeRedis() {
     hget(k, f) { const h = hashes.get(k); return h && f in h ? h[f] : null; },
     hdel(k, f) { const h = hashes.get(k); if (!h || !(f in h)) return 0; delete h[f]; return 1; },
     hgetall(k) { return hashes.get(k) || null; },
-    smembers() { return []; },
-    zadd(k, { score, member }) { zset(k).set(member, score); return 1; },
-    zrange(k, min, max) { return [...zset(k)].filter(([, s]) => s >= min && s <= max).map(([m]) => m); },
-    zrem(k, ...members) { members.forEach((m) => zset(k).delete(m)); return members.length; }
+    smembers() { return []; }
   };
 }
 
@@ -270,27 +264,6 @@ test('Extend 24h adds a day, up to 3 days ahead', async () => {
   assert.equal((await extendLink(redis, code, 'yassin', t0)).added, 0);
   await expireLink(redis, code, 'yassin', t0 + 1000);
   assert.equal(await extendLink(redis, code, 'yassin', t0 + 2000), null);
-});
-
-test('the daily reminder lists each unused expired link once, not ones ended by hand', async () => {
-  const redis = fakeRedis();
-  const t0 = Date.UTC(2026, 11, 1, 10);
-  const unused = await openLink(redis, { input: 'quiet@b.co', by: 'yassin' }, t0);
-  const used = await openLink(redis, { input: 'busy@b.co' }, t0);
-  await reserveUpload(redis, used.code, used.link, { contentType: 'image/jpeg', size: 10 }, t0);
-  const ended = await openLink(redis, { input: 'ended@b.co' }, t0);
-  await expireLink(redis, ended.code, 'yassin', t0 + 1000);
-  const later = await openLink(redis, { input: 'later@b.co' }, t0 + LINK_SECONDS * 1000);
-
-  const after = t0 + LINK_SECONDS * 1000 + 1;
-  const due = await unusedExpired(redis, after);
-  assert.deepEqual(due.map((d) => d.code), [unused.code]);
-  assert.deepEqual(await unusedExpired(redis, after), []);
-  assert.deepEqual((await unusedExpired(redis, after + LINK_SECONDS * 1000)).map((d) => d.code), [later.code]);
-
-  const message = reminderMessage(due[0]);
-  assert.match(message.embeds[0].title, /^⏰ Link expired with no photos/);
-  assert.deepEqual(message.thread, { key: 'quiet@b.co', name: 'quiet@b.co' });
 });
 
 test('folder photos come newest first', async () => {
