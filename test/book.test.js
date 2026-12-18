@@ -317,7 +317,13 @@ test('an order makes each book step by step, then waits for approval and sends b
   const track = { get: async () => GELATO_SHIPPED, fulfil: async (...a) => { fulfils.push(a); return 'gid://shopify/Fulfillment/1'; }, post: async (_c, m) => notes.push(m.content) };
   assert.equal(await syncTracking(redis, 'g-1', { ...track, get: async () => ({ shipment: { packages: [] } }) }), 'waiting');
   assert.equal(await syncTracking(redis, 'g-other', track), 'unknown');
-  assert.equal(await syncUntracked(redis, { ...track, now: 2000 }), 1);
+  const asked = [];
+  const statuses = (status) => async (ids) => { asked.push(ids); return { 'g-1': status }; };
+  const never = async () => { throw new Error('read one by one'); };
+  assert.equal(await syncUntracked(redis, { ...track, get: never, statuses: statuses('in_production'), now: 2000 }), 0);
+  assert.equal(await syncUntracked(redis, { ...track, statuses: statuses('shipped'), now: 2000 }), 1);
+  assert.equal(await syncUntracked(redis, { ...track, statuses: statuses('shipped'), now: 2000 }), 0);
+  assert.deepEqual(asked, [['g-1'], ['g-1']], 'one request for all, none when nothing is waiting');
   assert.deepEqual(fulfils, [['555', { 71: 2 }, { company: 'UPS', numbers: ['1Z1'], urls: ['https://ups.example/1Z1'] }]]);
   assert.match(notes[0], /Tracking added to the Shopify order .*UPS 1Z1/);
   assert.equal(await syncTracking(redis, 'g-1', track), 'unknown', 'tracked once');
@@ -477,6 +483,8 @@ test('the planner sees the cover and the photo; steps go out through QStash', as
   await nextStep('k1', { fetchImpl });
   assert.equal(calls[0][0], 'https://qstash.upstash.io/v2/publish/https://api.example/api/cron/book');
   assert.equal(calls[0][1]['Upstash-Forward-Authorization'], 'Bearer s3');
+  assert.equal(calls[0][1]['Upstash-Failure-Callback'], 'https://api.example/api/cron/book');
+  assert.equal(calls[0][1]['Upstash-Failure-Callback-Forward-Authorization'], 'Bearer s3');
   assert.equal(calls[1][0], 'https://api.example/api/cron/book');
   delete process.env.BOOK_WORKER_URL;
 });
