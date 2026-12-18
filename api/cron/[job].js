@@ -7,15 +7,11 @@
 import { withReporting } from '../../lib/report.js';
 import { handler as book } from '../../lib/cron/book.js';
 import { handler as covers } from '../../lib/cron/covers.js';
-import { handler as dailySummary } from '../../lib/cron/daily-summary.js';
-import { handler as fal } from '../../lib/cron/fal.js';
+import { handler as daily } from '../../lib/cron/daily.js';
 import { handler as hardcoverOffer } from '../../lib/cron/hardcover-offer.js';
-import { handler as higgsfield } from '../../lib/cron/higgsfield.js';
-import { handler as openai } from '../../lib/cron/openai.js';
 import { handler as review } from '../../lib/book/review.js';
-import { handler as uploadReminders } from '../../lib/cron/upload-reminders.js';
 
-const JOBS = { book, covers, 'daily-summary': dailySummary, fal, 'hardcover-offer': hardcoverOffer, higgsfield, openai, review, 'upload-reminders': uploadReminders };
+const JOBS = { book, covers, daily, 'hardcover-offer': hardcoverOffer, review };
 
 export default withReporting(async (req, res) => {
   const job = JOBS[String((req.query && req.query.job) || '')];

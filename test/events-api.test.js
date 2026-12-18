@@ -1,9 +1,9 @@
-// The /api/events intake and the daily-summary cron's guard.
+// The /api/events intake and the daily cron's guard.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import events from '../api/events.js';
-import summary from '../api/cron/[job].js';
+import cron from '../api/cron/[job].js';
 
 function res() {
   return {
@@ -47,13 +47,13 @@ test('events: one IP is capped, others are not', async () => {
   assert.equal(other.statusCode, 204);
 });
 
-test('daily summary: refuses requests without the cron secret', async (t) => {
+test('daily cron: refuses requests without the cron secret', async (t) => {
   const saved = process.env.CRON_SECRET;
   process.env.CRON_SECRET = 'test-secret';
   t.after(() => { if (saved === undefined) delete process.env.CRON_SECRET; else process.env.CRON_SECRET = saved; });
   const call = async (authorization) => {
     const r = res();
-    await summary({ method: 'GET', url: '/api/cron/daily-summary', headers: authorization ? { authorization } : {}, query: { job: 'daily-summary' } }, r);
+    await cron({ method: 'GET', url: '/api/cron/daily', headers: authorization ? { authorization } : {}, query: { job: 'daily' } }, r);
     return r.statusCode;
   };
   assert.equal(await call(), 401);
