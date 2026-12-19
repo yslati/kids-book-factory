@@ -191,6 +191,7 @@ test('the cover review sends the photo and the cover and reads the answer', asyn
     glasses: Seen.MISSING, headwear: Seen.MISSING, hair: Seen.DIFFERENT, skin: Seen.MATCH, headTooBig: true, pasted: false,
     titleName: 'NOLAN', notes: [{ label: 'Taches de rousseur', fix: 'Add the freckles across the nose' }, { label: 'a', fix: 'b' }]
   });
+  assert.equal(calls[0].body.model, 'gpt-6.1-terra');
   const content = calls[0].body.messages[0].content;
   assert.equal(content.filter((c) => c.type === 'image_url').length, 2);
   assert.equal(content[1].image_url.url, 'data:image/jpeg;base64,AAAA');
