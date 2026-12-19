@@ -137,7 +137,7 @@ test('the checker compares the picture with its scene and looks at the lettering
   const context = { scene: 'Mia alone.', cast: [], companions: ['Pip'], heroLook: 'Brown bob, yellow raincoat.' };
   const passed = await checkPage(jpeg, 'Hi', { ...context, fetchImpl: fake(good, []) });
   assert.deepEqual({ ...passed, cost: undefined }, { ok: true, problems: '', cost: undefined });
-  assert.ok(Math.abs(passed.cost - (0.004 + 0.0012 * 2)) < 1e-9, 'gpt-5.4 for the page, gpt-5.4-mini for the two close-ups');
+  assert.ok(Math.abs(passed.cost - (0.003 + 0.0012 * 2)) < 1e-9, 'gpt-6.2-sol for the page, gpt-5.4-mini for the two close-ups');
   const page = asked.find((b) => b.response_format.json_schema.name === 'page_check').messages[0].content;
   assert.match(page.at(-1).text, /Companions not meant to be here: Pip\./);
   assert.equal(asked.find((b) => b.response_format.json_schema.name === 'lettering_check').messages[0].content.length, 3, 'both pages enlarged, then the question');
@@ -379,8 +379,8 @@ test('the plan is queued as a background response and read until done, with its 
     sent.push([url, init.method || 'GET', init.body ? JSON.parse(init.body) : null]);
     return { ok: true, json: async () => answers.shift() };
   };
-  const job = await startPlan(ITEM, { fetchImpl, model: 'gpt-5.4' });
-  assert.deepEqual(job, { id: 'resp_1', model: 'gpt-5.4', kind: 'draft' });
+  const job = await startPlan(ITEM, { fetchImpl, model: 'gpt-6.2-sol' });
+  assert.deepEqual(job, { id: 'resp_1', model: 'gpt-6.2-sol', kind: 'draft' });
   const body = sent[0][2];
   assert.equal(sent[0][0], 'https://api.openai.com/v1/responses');
   assert.equal(body.background, true);
@@ -390,12 +390,12 @@ test('the plan is queued as a background response and read until done, with its 
   answers.push({ id: 'resp_1', status: 'in_progress' });
   assert.equal(await pollPlan(job, { fetchImpl }), null);
   assert.equal(sent.at(-1)[0], 'https://api.openai.com/v1/responses/resp_1');
-  const usage = { input_tokens: 10000, input_tokens_details: { cached_tokens: 2000 }, output_tokens: 20000 };
+  const usage = { input_tokens: 10000, input_tokens_details: { cached_tokens: 2000, cache_write_tokens: 5000 }, output_tokens: 20000 };
   const message = (text) => [{ type: 'reasoning' }, { type: 'message', content: [{ type: 'output_text', text }] }];
   answers.push({ id: 'resp_1', status: 'completed', usage, output: message(JSON.stringify({ details: [], ...plan() })) });
   const done = await pollPlan(job, { fetchImpl });
   assert.equal(done.plan.title, 'Mia and the Moon Garden');
-  assert.ok(Math.abs(done.cost - (8000 * 2.5 + 2000 * 0.25 + 20000 * 15) / 1e6) < 1e-9);
+  assert.ok(Math.abs(done.cost - (3000 * 2 + 5000 * 2.5 + 2000 * 0.1 + 20000 * 10) / 1e6) < 1e-9);
   answers.push({ id: 'resp_1', status: 'completed', usage, output: message('{"title":') });
   assert.equal((await pollPlan(job, { fetchImpl })).error, 'plan-invalid: not JSON');
   answers.push({ id: 'resp_1', status: 'failed', usage, error: { message: 'server error' } });
@@ -404,7 +404,7 @@ test('the plan is queued as a background response and read until done, with its 
   assert.ok(failed.cost > 0, 'a failed request is still costed');
 
   answers.push({ id: 'resp_2', status: 'queued' });
-  const edit = await startEdit(ITEM, plan(), { fetchImpl, model: 'gpt-5.4' });
+  const edit = await startEdit(ITEM, plan(), { fetchImpl, model: 'gpt-6.2-sol' });
   assert.equal(edit.kind, 'edit');
   assert.match(sent.at(-1)[2].input[0].content.at(-1).text, /act as the book's editor/);
 });
