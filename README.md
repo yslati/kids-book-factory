@@ -329,14 +329,14 @@ Shopify-side setup (page handle `create-your-book`, Cover variants, `book.*` met
 
 ## Cost
 
-Vercel/R2/Upstash/Turnstile free tiers, plus about $0.069 per preview when OpenAI answers (measured 2026-11-28 on one photo, at gpt-5.4-mini's $0.75 in / $4.50 out per million tokens):
+Vercel/R2/Upstash/Turnstile free tiers, plus about $0.069 per preview when OpenAI answers (measured 2026-11-28 on one photo, at gpt-5.4-mini's $0.75 in / $4.50 out per million tokens; the cover review on 2026-12-19):
 
 | Step | Model | Tokens in / out | Cost |
 | --- | --- | --- | --- |
 | Face check | `gpt-5.4-mini` | ~920 / ~50 | ~$0.001 (twice for a refused photo) |
 | Face description | `gpt-5.4-mini` | ~1,100 / ~370 | ~$0.0025 |
 | Cover | `gpt-image-2.6-sunburst` | | ~$0.063, exact in each response |
-| Cover review | `gpt-5.4-mini` | ~1,600 / ~215 | ~$0.0022 |
+| Cover review | `gpt-6.1-terra` | ~1,900 / ~85 | ~$0.0029 |
 
 A refused photo costs about $0.004 and makes no cover. When all three cover attempts run and are billed, a preview costs up to ~$0.18. The tiered limits above cap the worst case at 12 previews/day per IP, i.e. ~$0.85 normally and ~$2.20 at most. The OpenAI daily check posts the exact spend per cover.
 
