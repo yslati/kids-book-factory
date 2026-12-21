@@ -12,7 +12,7 @@ const { artPrompt, checkPage, cutToUnit, heroInFold, strayMarks } = await import
 const { MIN_DPI, artDpi, bookPdf, checkPdf, effectiveDpi, innerPages } = await import('../lib/book/pdf.js');
 const { createOrder, expressMethod, orderBody, productUid } = await import('../lib/book/gelato.js');
 const { addTracking, markInProgress, trackingOf } = await import('../lib/book/order-status.js');
-const { Status, failureText, approveBook, approvePages, reopenPages, syncTracking, syncUntracked, dpiLine, automationOn, bookKey, nextStep, pdfName, progressMessage, runStep, showProgress, startBooks, resumeStalled, reviewMessage, switchFromSettings } = await import('../lib/book/job.js');
+const { Status, failureText, approveBook, approvePages, reopenPages, syncTracking, syncUntracked, dpiLine, imagesMessage, automationOn, bookKey, nextStep, pdfName, progressMessage, runStep, showProgress, startBooks, resumeStalled, reviewMessage, switchFromSettings } = await import('../lib/book/job.js');
 
 function memoryRedis() {
   const kv = new Map();
@@ -271,6 +271,10 @@ test('an order makes each book step by step, then waits for approval and sends b
   // Story 0.30, 18 drawings at 0.10 plus 2 redraws of s04, each checked at 0.01.
   assert.ok(Math.abs(drawn.cost - (0.3 + 20 * 0.1 + 20 * 0.01)) < 1e-9, 'the story and the checks are costed');
   assert.equal(cards.filter((c) => c[2] === 'images').length, 2);
+  // The two rejected drawings of s04 are kept with their reason and cost.
+  assert.deepEqual(drawn.rejects.map((r) => r.unit), ['s04', 's04']);
+  assert.ok(drawn.rejects.every((r) => r.problems && Math.abs(r.cost - 0.11) < 1e-9 && r.at === 1000));
+  assert.match(imagesMessage(drawn).content, /Cost so far: \$2\.50 · 2 drawings rejected by the page check \(\$0\.22\): pages 4–5 ×2/);
   assert.equal(drawn.versions.p01.length, 1);
   assert.equal(drawn.versions.p01[0].source, 'drawn');
   for (const item of ['01', '02']) await approvePages(redis, bookKey('555', item), 'tester', { kick: async (k) => queue.push(k), progress: async () => {} });
