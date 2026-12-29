@@ -319,6 +319,62 @@ test('a failed post never throws', async (t) => {
   assert.equal(await postToDiscord('logs', message()), null);
 });
 
+// A webhook that never answers, in a channel the bot reads as `inChannel`.
+function slowDiscord(t, inChannel) {
+  const saved = process.env.DISCORD_BOT_TOKEN;
+  process.env.DISCORD_BOT_TOKEN = 'bot-token';
+  t.after(() => {
+    if (saved === undefined) delete process.env.DISCORD_BOT_TOKEN;
+    else process.env.DISCORD_BOT_TOKEN = saved;
+  });
+  const calls = stubFetch(t, (url, init) => {
+    if (init.method === 'POST') throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+    if (url.includes('/messages?')) return inChannel();
+    return new Response(JSON.stringify({ guild_id: '999', channel_id: '222' }), { status: 200 });
+  });
+  return { calls, posts: () => calls.filter((c) => c.init.method === 'POST').length };
+}
+
+test('a post Discord accepted but answers late is not sent or saved again', async (t) => {
+  withWebhooks(t, { DISCORD_WEBHOOK_LOGS: LOGS });
+  const redis = fakeRedis();
+  setDiscordOutbox(redis);
+  const posted = { id: '111', channel_id: '222', webhook_id: '1' };
+  const before = Date.now();
+  const { calls, posts } = slowDiscord(t, () => new Response(JSON.stringify([{ id: '112', webhook_id: '7' }, posted])));
+
+  assert.equal(await postToDiscord('logs', message()), true);
+  assert.equal(posts(), 1);
+  assert.ok(!redis.ops.some(([op]) => op === 'rpush'), 'not saved');
+  const check = new URL(calls.at(-1).url);
+  assert.equal(check.pathname, '/api/v10/channels/222/messages');
+  assert.equal(calls.at(-1).init.headers.Authorization, 'Bot bot-token');
+  const since = Number(BigInt(check.searchParams.get('after')) >> 22n) + 1420070400000;
+  assert.ok(since >= before && since <= Date.now(), 'only looks at messages since it was sent');
+
+  assert.deepEqual(await postToDiscord('logs', message(), { wait: true }), posted, 'with wait, the message found');
+});
+
+test('a post that timed out and is not in the channel is sent again, then saved', async (t) => {
+  withWebhooks(t, { DISCORD_WEBHOOK_LOGS: LOGS });
+  const redis = fakeRedis();
+  setDiscordOutbox(redis);
+  const { posts } = slowDiscord(t, () => new Response(JSON.stringify([{ id: '112', webhook_id: '7' }])));
+  assert.equal(await postToDiscord('logs', message()), null);
+  assert.equal(posts(), 2);
+  assert.equal(redis.lists.get(OUTBOX).length, 1);
+});
+
+test('when the bot cannot read the channel, a post that timed out is not lost', async (t) => {
+  withWebhooks(t, { DISCORD_WEBHOOK_LOGS: LOGS });
+  const redis = fakeRedis();
+  setDiscordOutbox(redis);
+  const { posts } = slowDiscord(t, () => new Response('{"message":"Missing Access","code":50001}', { status: 403 }));
+  assert.equal(await postToDiscord('logs', message()), null);
+  assert.equal(posts(), 2);
+  assert.equal(redis.lists.get(OUTBOX).length, 1);
+});
+
 test('message links read the server id from the webhook once', async (t) => {
   withWebhooks(t, { DISCORD_WEBHOOK_PREVIEWS: PREVIEWS });
   const calls = stubFetch(t, () => new Response(JSON.stringify({ guild_id: '999', channel_id: '222' }), { status: 200 }));
